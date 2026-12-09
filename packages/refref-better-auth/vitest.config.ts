@@ -3,6 +3,7 @@ import path from "path";
 
 export default defineConfig({
   test: {
+    maxWorkers: "25%",
     globals: true,
     environment: "node",
     testTimeout: 30000,

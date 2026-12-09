@@ -1,29 +1,12 @@
 {
-  "extends": "@refref/typescript-config/nextjs.json",
+  "extends": "@refref/typescript-config/react-library.json",
   "compilerOptions": {
-    "types": ["vitest/globals"],
-    "paths": {
-      "@/*": [
-        "./src/*"
-      ],
-      "@refref/ui/*": [
-        "../../packages/ui/src/*"
-      ]
-    },
-    "disableSizeLimit": false,
     "declaration": false,
-    "declarationMap": false
+    "declarationMap": false,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "noEmit": true
   },
-  "include": [
-    "**/*.ts",
-    "**/*.tsx",
-    "next-env.d.ts",
-    "next.config.ts",
-    "src/types/**/*.ts",
-    ".next/types/**/*.ts"
-  ],
-  "exclude": [
-    "node_modules",
-    ".next"
-  ]
+  "include": ["**/*.ts", "**/*.tsx"],
+  "exclude": ["node_modules", "dist"]
 }

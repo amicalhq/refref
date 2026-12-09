@@ -1,0 +1,46 @@
+{
+  "name": "@refref/referral",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./seed": {
+      "types": "./dist/seed.d.ts",
+      "import": "./dist/seed.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "type:check": "tsc --noEmit",
+    "lint": "eslint .",
+    "test:db": "vitest run --project db",
+    "test:run": "vitest run --project unit",
+    "coverage": "vitest run --project db --coverage.enabled --coverage.provider=v8 --coverage.include='src/**' --coverage.reporter=text-summary --coverage.reporter=html"
+  },
+  "dependencies": {
+    "@refref/api-contracts": "workspace:*",
+    "@refref/coredb": "workspace:*",
+    "@refref/types": "workspace:*",
+    "drizzle-orm": "^0.45.2",
+    "effect": "4.0.0-rc.117",
+    "jose": "^6.2.8",
+    "zod": "^4.5.1"
+  },
+  "devDependencies": {
+    "@refref/typescript-config": "workspace:*",
+    "@types/node": "^24.13.3",
+    "@typescript/native": "catalog:",
+    "@vitest/coverage-v8": "4.1.11",
+    "fast-check": "^4.10.2",
+    "standardwebhooks": "1.1.1",
+    "tsx": "^4.23.11",
+    "typescript": "catalog:",
+    "vitest": "^4.1.11"
+  }
+}

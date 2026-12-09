@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/logo.svg" />
+    <title>RefRef - Referral Management Platform</title>
+    <meta
+      name="description"
+      content="RefRef is an open source referral marketing platform that helps you launch and manage powerful referral programs in minutes. Drive customer acquisition through word-of-mouth marketing with customizable rewards, analytics, and seamless integration."
+    />
+    <script>
+      // The theme before the first paint, as next-themes sets
+      // it: the stored "theme" (light, dark, or system), else the system.
+      (function () {
+        var theme = "system";
+        try {
+          theme = localStorage.getItem("theme") || "system";
+        } catch (error) {}
+        var dark =
+          theme === "dark" ||
+          (theme === "system" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.add(dark ? "dark" : "light");
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

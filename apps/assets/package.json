@@ -2,27 +2,28 @@
   "name": "@refref/assets",
   "version": "0.1.0",
   "private": true,
-  "description": "Static assets service for RefRef scripts (attribution, widget)",
+  "description": "Builds and serves the RefRef browser bundles (landing script and Referral Widget)",
   "type": "module",
   "scripts": {
     "build": "tsx scripts/build.ts",
-    "build:prod": "tsx scripts/build.ts --prod",
-    "clean": "rm -rf public/*.js public/*.map",
-    "dev": "infisical run --env=dev -- concurrently \"tsx scripts/build.ts --watch\" \"wrangler dev --port 8787\" || concurrently \"tsx scripts/build.ts --watch\" \"wrangler dev --port 8787\"",
-    "deploy:cloudflare": "pnpm build:prod && wrangler deploy",
-    "deploy:cloudflare:dev": "pnpm build && wrangler deploy --env dev"
+    "build:release": "tsx scripts/build.ts --prod",
+    "clean": "rm -rf public/*.js public/*.map public/app public/_headers",
+    "dev": "concurrently \"tsx scripts/build.ts --watch\" \"node src/server.ts\"",
+    "start": "node src/server.ts",
+    "lint": "eslint .",
+    "type:check": "tsc --noEmit"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20250115.0",
     "@refref/attribution-script": "workspace:*",
+    "@refref/eslint-config": "workspace:*",
     "@refref/typescript-config": "workspace:*",
     "@refref/widget": "workspace:*",
-    "@types/node": "^24.9.1",
-    "chokidar": "^4.0.1",
-    "concurrently": "^9.1.0",
-    "execa": "^9.5.2",
-    "tsx": "^4.7.1",
-    "typescript": "^5.9.2",
-    "wrangler": "^4.0.0"
+    "@types/node": "^24.13.3",
+    "@typescript/native": "catalog:",
+    "chokidar": "^5.0.0",
+    "concurrently": "^10.0.4",
+    "execa": "^10.0.1",
+    "tsx": "^4.23.11",
+    "typescript": "catalog:"
   }
 }

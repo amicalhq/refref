@@ -1,56 +1,114 @@
 import "@refref/ui/globals.css";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { WidgetContainer } from "./widget/components/widget-container";
-import { widgetStore } from "./lib/store";
-import { defaultConfig } from "./lib/config";
-import { DEFAULT_WIDGET_CSS_VARS } from "@refref/types";
+import { sampleOffer } from "@refref/ui/lib/widget-samples";
+import { demoActivity } from "./lib/rewards";
+import { emptyActivity, widgetStore, type WidgetState } from "./lib/store";
+import { defaultWidgetConfig, type WidgetStore } from "@refref/types";
+
+/** The states of the Rewards tab that the playground shows. */
+const rewardsPresets = {
+  list: "Rewards and friends, with a new Reward",
+  empty: "No referrals yet",
+  loading: "Loading",
+  error: "Failed to load",
+  ended: "Session ended",
+  history: "Enrollment ended: Rewards only",
+} as const;
+type RewardsPreset = keyof typeof rewardsPresets;
+
+/** The store of a preset, on top of the playground's config. */
+function presetState(preset: RewardsPreset): Partial<WidgetState> {
+  const base: Partial<WidgetState> = {
+    demo: true,
+    offer: sampleOffer,
+    rewardsOnly: false,
+    brand: {
+      name: "Acme",
+      logoUrl: null,
+      logoDarkUrl: null,
+      iconUrl: null,
+      color: null,
+    },
+    latestRewardAt: demoActivity.summary?.latestRewardAt ?? null,
+    seenRewardAt: null,
+  };
+  switch (preset) {
+    case "list":
+      return { ...base, activity: demoActivity };
+    case "empty":
+      return {
+        ...base,
+        latestRewardAt: null,
+        activity: {
+          ...emptyActivity,
+          state: "ready",
+          summary: {
+            referralCount: 0,
+            rewardCount: 0,
+            earned: [],
+            latestRewardAt: null,
+          },
+        },
+      };
+    case "loading":
+      return { ...base, activity: { ...emptyActivity, state: "loading" } };
+    case "error":
+      return { ...base, activity: { ...emptyActivity, state: "error" } };
+    case "ended":
+      return { ...base, activity: { ...demoActivity, state: "ended" } };
+    case "history":
+      return {
+        ...base,
+        offer: null,
+        rewardsOnly: true,
+        status: "not_enrolled",
+        activity: demoActivity,
+      };
+  }
+}
 
 function App() {
   const [configJson, setConfigJson] = useState(
     JSON.stringify(
-      {
-        ...defaultConfig,
-        position: "bottom-right",
-        cssVariables: DEFAULT_WIDGET_CSS_VARS,
-      },
+      { ...defaultWidgetConfig, referralLink: "https://example.com/r/demo" },
       null,
       2,
     ),
   );
 
-  const [error, setError] = useState<string | null>(null);
-  const [parsedConfig, setParsedConfig] = useState<any>(null);
-
-  useEffect(() => {
+  const parseResult = useMemo(() => {
     try {
-      const parsed = JSON.parse(configJson);
-      setParsedConfig(parsed);
-      widgetStore.setState({
-        initialized: true,
-        config: parsed,
-      });
-      setError(null);
+      // The playground uses the edited JSON as the Widget configuration.
+      const config = JSON.parse(configJson) as WidgetStore["config"];
+      return { config, error: null };
     } catch (e) {
-      setError((e as Error).message);
+      return { config: null, error: (e as Error).message };
     }
   }, [configJson]);
+  const error = parseResult.error;
+  const [preset, setPreset] = useState<RewardsPreset>("list");
+
+  // Only valid JSON updates the widget.
+  useEffect(() => {
+    if (parseResult.error !== null) return;
+    widgetStore.setState({
+      initialized: true,
+      status: "enrolled",
+      config:
+        preset === "history"
+          ? { ...parseResult.config, referralLink: "", referralCode: undefined }
+          : parseResult.config,
+      ...presetState(preset),
+    });
+  }, [parseResult, preset]);
 
   const handleFormat = () => {
-    try {
-      const parsed = JSON.parse(configJson);
-      setConfigJson(JSON.stringify(parsed, null, 2));
-      setError(null);
-    } catch (e) {
-      // Ignore format errors if JSON is invalid
-    }
+    // Ignore format requests if JSON is invalid
+    if (parseResult.error !== null) return;
+    setConfigJson(JSON.stringify(parseResult.config, null, 2));
   };
-
-  // Extract CSS variables from config to apply to the widget container
-  const cssVariablesStyle = useMemo(() => {
-    if (!parsedConfig?.cssVariables) return {};
-    return parsedConfig.cssVariables as React.CSSProperties;
-  }, [parsedConfig]);
 
   return (
     <div className="min-h-screen bg-gray-50 flex">
@@ -81,10 +139,10 @@ function App() {
                 updates to:
               </p>
               <ul className="list-disc pl-5 mt-2 space-y-1">
-                <li>Widget position</li>
-                <li>Colors and styling (via CSS variables)</li>
+                <li>The theme: preset, brand color, radius, font, mode</li>
+                <li>The launcher: style, position, text</li>
                 <li>Text content and labels</li>
-                <li>Enabled social platforms</li>
+                <li>Share platforms and icon style</li>
               </ul>
             </div>
           </div>
@@ -125,6 +183,22 @@ function App() {
           </button>
         </div>
 
+        <label className="p-4 border-b border-gray-200 flex flex-col gap-1 text-sm text-gray-700">
+          Rewards tab state
+          <select
+            data-testid="rewards-preset"
+            value={preset}
+            onChange={(e) => setPreset(e.target.value as RewardsPreset)}
+            className="border border-gray-300 rounded px-2 py-1"
+          >
+            {Object.entries(rewardsPresets).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+
         <div className="flex-1 relative flex flex-col">
           <textarea
             className="flex-1 w-full h-full p-4 font-mono text-sm bg-gray-900 text-gray-100 resize-none focus:outline-none"
@@ -144,10 +218,7 @@ function App() {
         )}
       </div>
 
-      {/* Wrapper to apply CSS variables */}
-      <div style={cssVariablesStyle}>
-        <WidgetContainer />
-      </div>
+      <WidgetContainer />
     </div>
   );
 }

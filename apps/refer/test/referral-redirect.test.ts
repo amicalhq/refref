@@ -1,448 +1,312 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
-import { request } from "playwright";
-import { startTestServer, stopTestServer } from "./utils/testServer.js";
-import type { APIRequestContext } from "playwright";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import { connect } from "node:net";
+import { text } from "node:stream/consumers";
+import { Effect } from "effect";
 import { createDb } from "@refref/coredb";
+import { buildApp } from "../src/app.js";
+import { parseEnv } from "../src/env.js";
+import type { FastifyInstance } from "fastify";
 
-// Get mocked db instance
-const mockDb = createDb("mock-url") as any;
+/** The `requestId` of each error body: the Fastify request id. */
+const requestId = expect.stringMatching(/^rq_[a-z0-9]{16}$/) as unknown;
 
-describe("Referral Redirect Endpoint", () => {
-  let apiContext: APIRequestContext;
-  let baseURL: string;
+const { createTouch, arrivalDestination } = vi.hoisted(() => ({
+  createTouch:
+    vi.fn<
+      (
+        principal: unknown,
+        input: { sourceKey: string; referralLinkId?: string },
+      ) => unknown
+    >(),
+  arrivalDestination:
+    vi.fn<
+      (
+        db: unknown,
+        projectId: string,
+        programId: string,
+        candidates: readonly (string | null | undefined)[],
+      ) => Promise<string | null>
+    >(),
+}));
+vi.mock("@refref/referral", () => ({ createTouch, arrivalDestination }));
 
-  beforeAll(async () => {
-    const { url } = await startTestServer();
-    baseURL = url;
-
-    apiContext = await request.newContext({
-      baseURL,
-      // Don't follow redirects automatically
-      maxRedirects: 0,
-    });
+describe("canonical referral redirects", () => {
+  let app: FastifyInstance;
+  const db = createDb("mock-url");
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    arrivalDestination.mockResolvedValue(null);
+    vi.mocked(db.query.referralCode).findFirst.mockResolvedValue({
+      id: "code-a",
+      code: "abc1234",
+      projectId: "project-a",
+      participantId: "participant-a",
+      programId: "program-a",
+    } as Awaited<ReturnType<typeof db.query.referralCode.findFirst>>);
+    vi.mocked(db.query.project).findFirst.mockResolvedValue({
+      id: "project-a",
+      workspaceId: "workspace-a",
+      slug: "acme",
+      url: "https://acme.example.test",
+    } as Awaited<ReturnType<typeof db.query.project.findFirst>>);
+    vi.mocked(db.query.referralLink).findFirst.mockResolvedValue({
+      id: "link-a",
+      refCodeId: "code-a",
+      destinationUrl: "https://acme.example.test/spring",
+    } as Awaited<ReturnType<typeof db.query.referralLink.findFirst>>);
+    createTouch.mockReturnValue(
+      Effect.succeed({
+        handoffToken: "signed-handoff",
+        touchId: "touch-a",
+        enrollmentId: "enrollment-a",
+        programId: "program-a",
+        landingPageUrl: "https://example.test/landing?campaign=spring#intro",
+      }),
+    );
+    app = await buildApp({ env: parseEnv(process.env), db });
+  });
+  afterEach(async () => {
+    await app.close();
   });
 
-  afterAll(async () => {
-    await apiContext.dispose();
-    await stopTestServer();
-  });
-
-  describe("GET /:code - Refcode Error Cases", () => {
-    it("should return 404 when refcode not found", async () => {
-      // Mock database to return null for refcode
-      mockDb.query.refcode.findFirst.mockResolvedValueOnce(null);
-
-      const response = await apiContext.get("/abc1234");
-
-      expect(response.status()).toBe(404);
-
-      const body = await response.json();
-      expect(body.error).toBe("Referral code not found");
+  it.each(["/abc1234", "/acme/my-link"])(
+    "%s records a new arrival and preserves the landing URL",
+    async (url) => {
+      const first = await app.inject(url);
+      const second = await app.inject(url);
+      expect(first.statusCode).toBe(307);
+      const destination = new URL(first.headers.location!);
+      expect(destination.searchParams.get("campaign")).toBe("spring");
+      expect(destination.hash).toBe("#intro");
+      expect(destination.searchParams.get("refref_handoff")).toBe(
+        "signed-handoff",
+      );
+      expect([...destination.searchParams.keys()]).toEqual([
+        "campaign",
+        "refref_handoff",
+      ]);
+      expect(first.headers["cache-control"]).toBe("no-store");
+      expect(first.headers["referrer-policy"]).toBe("no-referrer");
+      expect(second.statusCode).toBe(307);
+      expect(createTouch.mock.calls[0]![0]).toEqual({
+        workspaceId: "workspace-a",
+        kind: "system",
+        id: "redirect",
+      });
+      expect(createTouch.mock.calls[0]![1].sourceKey).not.toBe(
+        createTouch.mock.calls[1]![1].sourceKey,
+      );
+      // The landing page comes from the recorded touch's Program.
+      expect(
+        vi.mocked(db.query.programEnrollment).findFirst.mock.calls,
+      ).toHaveLength(0);
+      expect(vi.mocked(db.query.program).findFirst.mock.calls).toHaveLength(0);
+    },
+  );
+  describe("deep links and link destinations", () => {
+    it("sends a code arrival to an allowed ?to= page with the handoff", async () => {
+      arrivalDestination.mockResolvedValue("https://acme.example.test/pricing");
+      const response = await app.inject(
+        "/abc1234?to=https%3A%2F%2Facme.example.test%2Fpricing",
+      );
+      expect(response.statusCode).toBe(307);
+      expect(response.headers.location).toBe(
+        "https://acme.example.test/pricing?refref_handoff=signed-handoff",
+      );
+      expect(arrivalDestination.mock.calls[0]!.slice(1)).toEqual([
+        "project-a",
+        "program-a",
+        ["https://acme.example.test/pricing", undefined],
+      ]);
+      // A code arrival names no link.
+      expect(createTouch.mock.calls[0]![1].referralLinkId).toBeUndefined();
     });
 
-    it("should return 404 when participant not found", async () => {
-      // Mock database to return refcode but no participant (relational query)
-      mockDb.query.refcode.findFirst.mockResolvedValueOnce({
-        id: "rc_123",
-        code: "abc1234",
-        participantId: "prt_123",
-        programId: "prg_123",
-        productId: "prd_123",
-        participant: null, // No participant found in relation
-      });
-
-      const response = await apiContext.get("/abc1234");
-
-      expect(response.status()).toBe(404);
-
-      const body = await response.json();
-      expect(body.error).toBe("Referral code not found");
+    it("keeps the landing page when the ?to= page is refused", async () => {
+      const response = await app.inject("/abc1234?to=https%3A%2F%2Fevil.test");
+      expect(response.statusCode).toBe(307);
+      expect(new URL(response.headers.location!).origin).toBe(
+        "https://example.test",
+      );
     });
 
-    it("should return 500 when product URL not configured", async () => {
-      // Mock database to return nested data with no landing page URL (relational query)
-      mockDb.query.refcode.findFirst.mockResolvedValueOnce({
-        id: "rc_123",
-        code: "abc1234",
-        participantId: "prt_123",
-        programId: "prg_123",
-        productId: "prd_123",
-        participant: {
-          id: "prt_123",
-          productId: "prd_123",
-          name: "John Doe",
-          email: "john@example.com",
-        },
-        program: {
-          id: "prg_123",
-          config: {
-            brandConfig: {
-              landingPageUrl: null, // No URL configured
-            },
-          },
-        },
-      });
+    it("records the link of a vanity arrival and offers its destination after ?to=", async () => {
+      const response = await app.inject("/acme/my-link?to=x");
+      expect(response.statusCode).toBe(307);
+      expect(createTouch.mock.calls[0]![1].referralLinkId).toBe("link-a");
+      expect(arrivalDestination.mock.calls[0]![3]).toEqual([
+        "x",
+        "https://acme.example.test/spring",
+      ]);
+    });
 
-      const response = await apiContext.get("/abc1234");
-
-      expect(response.status()).toBe(500);
-
-      const body = await response.json();
-      expect(body.error).toBe(
-        "Landing page URL not configured for this program",
+    it("sends a rejected arrival to the allowed page without a handoff", async () => {
+      arrivalDestination.mockResolvedValue("https://acme.example.test/spring");
+      createTouch.mockReturnValue(
+        Effect.fail({
+          _tag: "ReferralError",
+          code: "invalid",
+          message: "The Program is not active at this arrival.",
+        }),
+      );
+      const response = await app.inject("/acme/my-link");
+      expect(response.statusCode).toBe(307);
+      expect(response.headers.location).toBe(
+        "https://acme.example.test/spring",
       );
     });
   });
 
-  describe("GET /:code - Refcode Success Cases", () => {
-    it("should redirect with encoded params when all data is present", async () => {
-      // Mock complete happy path with nested data (relational query)
-      mockDb.query.refcode.findFirst.mockResolvedValueOnce({
-        id: "rc_happy",
-        code: "abc1234",
-        participantId: "prt_123",
-        programId: "prg_123",
-        productId: "prd_123",
-        participant: {
-          id: "prt_123",
-          productId: "prd_123",
-          name: "John Doe",
-          email: "john@example.com",
-        },
-        program: {
-          id: "prg_123",
-          config: {
-            brandConfig: {
-              landingPageUrl: "https://example.com",
-            },
-          },
-        },
-      });
-
-      const response = await apiContext.get("/abc1234");
-
-      expect(response.status()).toBe(307);
-
-      const location = response.headers()["location"];
-      expect(location).toBeDefined();
-      expect(location).toContain("https://example.com");
-      expect(location).toContain("refcode=abc1234");
-      expect(location).toContain("name="); // Base64 encoded name
-      expect(location).toContain("participantId="); // Base64 encoded participant ID
+  it("returns 404 without recording a touch for missing code", async () => {
+    vi.mocked(db.query.referralCode).findFirst.mockResolvedValueOnce(undefined);
+    const response = await app.inject("/missing");
+    expect(response.statusCode).toBe(404);
+    // Error bodies use the API envelope with the /v1 codes.
+    expect(response.json()).toEqual({
+      error: {
+        code: "NOT_FOUND",
+        message: "Referral code not found",
+        requestId,
+      },
     });
-
-    it("should handle missing optional fields gracefully", async () => {
-      // Mock with null name and email (relational query)
-      mockDb.query.refcode.findFirst.mockResolvedValueOnce({
-        id: "rc_minimal",
-        code: "xyz5678",
-        participantId: "prt_456",
-        programId: "prg_456",
-        productId: "prd_456",
-        participant: {
-          id: "prt_456",
-          productId: "prd_456",
-          name: null,
-          email: null,
-        },
-        program: {
-          id: "prg_456",
-          config: {
-            brandConfig: {
-              landingPageUrl: "https://minimal.example.com",
-            },
-          },
-        },
-      });
-
-      const response = await apiContext.get("/xyz5678");
-
-      expect(response.status()).toBe(307);
-
-      const location = response.headers()["location"];
-      expect(location).toBeDefined();
-      expect(location).toContain("https://minimal.example.com");
-      expect(location).toContain("refcode=xyz5678");
-      // Should not include empty encoded params
-      expect(location).not.toContain("name=");
-    });
-
-    it("should preserve existing query params in product URL", async () => {
-      // Mock with nested data (relational query)
-      mockDb.query.refcode.findFirst.mockResolvedValueOnce({
-        id: "rc_query",
-        code: "def9012",
-        participantId: "prt_789",
-        programId: "prg_789",
-        productId: "prd_789",
-        participant: {
-          id: "prt_789",
-          productId: "prd_789",
-          name: "Jane Smith",
-          email: "jane@example.com",
-        },
-        program: {
-          id: "prg_789",
-          config: {
-            brandConfig: {
-              landingPageUrl: "https://example.com?existing=param",
-            },
-          },
-        },
-      });
-
-      const response = await apiContext.get("/def9012");
-
-      expect(response.status()).toBe(307);
-
-      const location = response.headers()["location"];
-      expect(location).toBeDefined();
-      // Should handle existing query params correctly
-      expect(location).toContain("refcode=def9012");
-    });
-
-    it("should handle case-insensitive codes", async () => {
-      // Mock database (normalizeCode converts to lowercase)
-      mockDb.query.refcode.findFirst.mockResolvedValueOnce({
-        id: "rc_case",
-        code: "abc1234", // stored in lowercase
-        participantId: "prt_case",
-        programId: "prg_case",
-        productId: "prd_case",
-        participant: {
-          id: "prt_case",
-          productId: "prd_case",
-          name: "Case Test",
-          email: "case@example.com",
-        },
-        program: {
-          id: "prg_case",
-          config: {
-            brandConfig: {
-              landingPageUrl: "https://case.example.com",
-            },
-          },
-        },
-      });
-
-      // Request with uppercase should work
-      const response = await apiContext.get("/ABC1234");
-
-      expect(response.status()).toBe(307);
-      const location = response.headers()["location"];
-      expect(location).toContain("refcode=abc1234"); // normalized to lowercase
+    expect(createTouch).not.toHaveBeenCalled();
+  });
+  it("takes a failed arrival's status from its error code", async () => {
+    createTouch.mockReturnValue(
+      Effect.fail({
+        _tag: "ReferralError",
+        code: "conflict",
+        message: "Source key already identifies another arrival.",
+      }),
+    );
+    const response = await app.inject("/abc1234");
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({
+      error: {
+        code: "CONFLICT",
+        message: "Source key already identifies another arrival.",
+        requestId,
+      },
     });
   });
-
-  describe("GET /:productSlug/:code - Reflink (Vanity URL) Cases", () => {
-    it("should return 404 when product not found", async () => {
-      // Mock product lookup to return null
-      mockDb.query.product.findFirst.mockResolvedValueOnce(null);
-
-      const response = await apiContext.get("/nonexistent/john-doe");
-
-      expect(response.status()).toBe(404);
-
-      const body = await response.json();
-      expect(body.error).toBe("Product not found");
-    });
-
-    it("should return 404 when reflink not found", async () => {
-      // Mock product lookup
-      mockDb.query.product.findFirst.mockResolvedValueOnce({
-        id: "prd_acme",
-        slug: "acme",
-        url: "https://acme.example.com",
-      });
-
-      // Mock reflink lookup to return null
-      mockDb.query.reflink.findFirst.mockResolvedValueOnce(null);
-
-      const response = await apiContext.get("/acme/nonexistent");
-
-      expect(response.status()).toBe(404);
-
-      const body = await response.json();
-      expect(body.error).toBe("Referral link not found");
-    });
-
-    it("should redirect with vanity URL when all data is present", async () => {
-      // Mock product lookup
-      mockDb.query.product.findFirst.mockResolvedValueOnce({
-        id: "prd_acme",
-        slug: "acme",
-        url: "https://acme.example.com",
-      });
-
-      // Mock reflink lookup with nested refcode
-      mockDb.query.reflink.findFirst.mockResolvedValueOnce({
-        id: "rl_vanity",
-        slug: "john-doe",
-        refcodeId: "rc_local",
-        productId: "prd_acme",
-        refcode: {
-          id: "rc_local",
-          code: "abc1234",
-          participantId: "prt_john",
-          programId: "prg_acme",
-          productId: "prd_acme",
-          participant: {
-            id: "prt_john",
-            productId: "prd_acme",
-            name: "John Doe",
-            email: "john@acme.com",
-          },
-          program: {
-            id: "prg_acme",
-            config: {
-              brandConfig: {
-                landingPageUrl: "https://acme.example.com",
-              },
-            },
-          },
-        },
-      });
-
-      const response = await apiContext.get("/acme/john-doe");
-
-      expect(response.status()).toBe(307);
-
-      const location = response.headers()["location"];
-      expect(location).toBeDefined();
-      expect(location).toContain("https://acme.example.com");
-      expect(location).toContain("refcode=abc1234");
-      expect(location).toContain("name=");
-      expect(location).toContain("email=");
+  it("returns the envelope for an unknown route", async () => {
+    const response = await app.inject("/a/b/c");
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toMatchObject({
+      error: { code: "NOT_FOUND", requestId },
     });
   });
-
-  describe("GET /:code - Parameter Encoding", () => {
-    it("should base64 encode participant details", async () => {
-      // Mock with nested data (relational query)
-      mockDb.query.refcode.findFirst.mockResolvedValueOnce({
-        id: "rc_encode",
-        code: "enc0123",
-        participantId: "prt_encode",
-        programId: "prg_encode",
-        productId: "prd_encode",
-        participant: {
-          id: "prt_encode",
-          productId: "prd_encode",
-          name: "Test User",
-          email: "test@example.com",
-        },
-        program: {
-          id: "prg_encode",
-          config: {
-            brandConfig: {
-              landingPageUrl: "https://test.example.com",
-            },
-          },
-        },
-      });
-
-      const response = await apiContext.get("/enc0123");
-
-      expect(response.status()).toBe(307);
-
-      const location = response.headers()["location"];
-      const url = new URL(location!);
-
-      // Verify base64 encoding
-      const nameParam = url.searchParams.get("name");
-      const participantIdParam = url.searchParams.get("participantId");
-
-      expect(nameParam).toBeDefined();
-      expect(participantIdParam).toBeDefined();
-
-      // Decode and verify
-      if (nameParam) {
-        const decodedName = Buffer.from(nameParam, "base64").toString("utf-8");
-        expect(decodedName).toBe("Test User");
-      }
-
-      if (participantIdParam) {
-        const decodedId = Buffer.from(participantIdParam, "base64").toString(
-          "utf-8",
-        );
-        expect(decodedId).toBe("prt_encode");
-      }
-    });
-
-    it("should handle special characters in participant data", async () => {
-      // Mock with nested data (relational query)
-      mockDb.query.refcode.findFirst.mockResolvedValueOnce({
-        id: "rc_special",
-        code: "spc4567",
-        participantId: "prt_special",
-        programId: "prg_special",
-        productId: "prd_special",
-        participant: {
-          id: "prt_special",
-          productId: "prd_special",
-          name: "John O'Brien & Co.",
-          email: "john+test@example.com",
-        },
-        program: {
-          id: "prg_special",
-          config: {
-            brandConfig: {
-              landingPageUrl: "https://special.example.com",
-            },
-          },
-        },
-      });
-
-      const response = await apiContext.get("/spc4567");
-
-      expect(response.status()).toBe(307);
-
-      const location = response.headers()["location"];
-      expect(location).toBeDefined();
-
-      const url = new URL(location!);
-      const nameParam = url.searchParams.get("name");
-
-      // Should handle special characters through base64 encoding
-      expect(nameParam).toBeDefined();
-      if (nameParam) {
-        const decodedName = Buffer.from(nameParam, "base64").toString("utf-8");
-        expect(decodedName).toBe("John O'Brien & Co.");
-      }
+  it("returns the envelope with RATE_LIMIT_EXCEEDED when the rate limit refuses a request", async () => {
+    // A probe route with its own limit of one request; the other options,
+    // such as the error response, come from the global rate limit.
+    app.get(
+      "/probe/rate-limit",
+      { config: { rateLimit: { max: 1, timeWindow: "1 minute" } } },
+      () => ({ ok: true }),
+    );
+    expect((await app.inject("/probe/rate-limit")).statusCode).toBe(200);
+    const response = await app.inject("/probe/rate-limit");
+    expect(response.statusCode).toBe(429);
+    expect(response.json()).toEqual({
+      error: {
+        code: "RATE_LIMIT_EXCEEDED",
+        message: "Rate limit exceeded. Please try again later.",
+        requestId,
+      },
     });
   });
-
-  describe("GET /:code - Performance", () => {
-    it("should respond quickly for valid redirect", async () => {
-      // Mock with nested data (relational query)
-      mockDb.query.refcode.findFirst.mockResolvedValueOnce({
-        id: "rc_perf",
-        code: "prf8901",
-        participantId: "prt_perf",
-        programId: "prg_perf",
-        productId: "prd_perf",
-        participant: {
-          id: "prt_perf",
-          productId: "prd_perf",
-          name: "Perf User",
-          email: "perf@example.com",
-        },
-        program: {
-          id: "prg_perf",
-          config: {
-            brandConfig: {
-              landingPageUrl: "https://perf.example.com",
-            },
-          },
-        },
-      });
-
-      const startTime = Date.now();
-      const response = await apiContext.get("/prf8901");
-      const endTime = Date.now();
-
-      expect(response.status()).toBe(307);
-      expect(endTime - startTime).toBeLessThan(1000); // Should respond within 1 second
+  // Fastify finds these errors before routing, so the error handler does not
+  // receive them (FST_ERR_BAD_URL and FST_ERR_MAX_PARAM_LENGTH).
+  it.each([
+    { url: "/%E0", status: 400 },
+    { url: "/acme/%E0", status: 400 },
+    { url: `/${"a".repeat(101)}`, status: 414 },
+    { url: `/acme/${"a".repeat(101)}`, status: 414 },
+  ])("returns the envelope with $status for $url", async ({ url, status }) => {
+    const response = await app.inject(url);
+    expect(response.statusCode).toBe(status);
+    expect(response.json()).toEqual({
+      error: {
+        code: "INVALID_REQUEST",
+        message: expect.any(String) as unknown,
+        requestId,
+      },
+    });
+    expect(createTouch).not.toHaveBeenCalled();
+  });
+  // Node.js rejects this request before Fastify makes a request object, so
+  // the body has no requestId.
+  it("returns the envelope for a request that is not valid HTTP", async () => {
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    const socket = connect(Number(new URL(address).port), "127.0.0.1");
+    socket.write("GET / HTTP/1.1\r\nBad Header\r\n\r\n");
+    const response = await text(socket);
+    expect(response).toMatch(/^HTTP\/1\.1 400 Bad Request\r\n/);
+    expect(
+      JSON.parse(response.slice(response.indexOf("\r\n\r\n") + 4)),
+    ).toEqual({ error: { code: "INVALID_REQUEST", message: "Bad Request" } });
+  });
+  it.each(["/abc1234", "/acme/my-link"])(
+    "%s sends a rejected arrival to the Project URL without a handoff",
+    async (url) => {
+      createTouch.mockReturnValue(
+        Effect.fail({
+          _tag: "ReferralError",
+          code: "invalid",
+          message: "The Referrer has no enrollment at this arrival.",
+        }),
+      );
+      const response = await app.inject(url);
+      expect(response.statusCode).toBe(307);
+      expect(response.headers.location).toBe("https://acme.example.test");
+      expect(response.headers.location).not.toContain("refref_handoff");
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.headers["referrer-policy"]).toBe("no-referrer");
+    },
+  );
+  it("returns 404 for a rejected arrival of a Project without a website", async () => {
+    vi.mocked(db.query.project).findFirst.mockResolvedValue({
+      id: "project-a",
+      workspaceId: "workspace-a",
+      slug: "acme",
+      url: null,
+    } as Awaited<ReturnType<typeof db.query.project.findFirst>>);
+    createTouch.mockReturnValue(
+      Effect.fail({
+        _tag: "ReferralError",
+        code: "invalid",
+        message: "The Program has no HTTP(S) landing page.",
+      }),
+    );
+    const response = await app.inject("/abc1234");
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({
+      error: {
+        code: "NOT_FOUND",
+        message: "This referral link has no page",
+        requestId,
+      },
+    });
+  });
+  it("returns 404 without recording a touch for an unknown Project slug or vanity slug", async () => {
+    vi.mocked(db.query.project).findFirst.mockResolvedValueOnce(undefined);
+    expect((await app.inject("/missing/my-link")).statusCode).toBe(404);
+    vi.mocked(db.query.referralLink).findFirst.mockResolvedValueOnce(undefined);
+    expect((await app.inject("/acme/missing")).statusCode).toBe(404);
+    expect(createTouch).not.toHaveBeenCalled();
+  });
+  it("does not disclose unexpected database defects", async () => {
+    createTouch.mockReturnValue(
+      Effect.die(new Error("private database details")),
+    );
+    const response = await app.inject("/abc1234");
+    expect(response.statusCode).toBe(500);
+    expect(response.json()).toEqual({
+      error: {
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Internal Server Error",
+        requestId,
+      },
     });
   });
 });

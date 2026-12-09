@@ -1,14 +1,9 @@
+import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
-import path from "path";
 
+// The route tests render src/routeTree.gen.ts, which the build generates and
+// Git holds, so the tests need no route generation or Tailwind plugin.
 export default defineConfig({
-  test: {
-    globals: true,
-    environment: "node",
-  },
-  resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-    },
-  },
+  plugins: [react()],
+  test: { maxWorkers: "25%", environment: "node" },
 });

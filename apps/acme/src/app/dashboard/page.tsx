@@ -11,9 +11,50 @@ interface User {
   name: string;
 }
 
+/** A Widget JWT for the signed-in user; it names the Program. */
+async function widgetToken() {
+  const response = await fetch("/api/refref/token", {
+    credentials: "include",
+  });
+  if (!response.ok)
+    throw new Error(`Failed to get RefRef token: ${response.statusText}`);
+  return (await response.json()) as { token: string };
+}
+
+async function initRefRefWidget() {
+  // Initialize widget when script loads
+  if (typeof window !== "undefined") {
+    try {
+      // Fetch JWT token and config from backend
+      const { token } = await widgetToken();
+
+      const refRefWindow = window as Window & {
+        RefRef?: { push(command: [string, ...unknown[]]): void };
+      };
+
+      // Initialize window.RefRef array if it doesn't exist
+      refRefWindow.RefRef = refRefWindow.RefRef || [];
+
+      // Initialize widget using push pattern (queue-based)
+      refRefWindow.RefRef.push([
+        "init",
+        {
+          token,
+          // The Widget gets a new token when the API refuses an expired one.
+          getToken: async () => (await widgetToken()).token,
+          apiUrl: refrefConfig.apiUrl,
+        },
+      ]);
+    } catch (error) {
+      console.error("Error initializing RefRef widget:", error);
+    }
+  }
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
+  const [storageBonusMb, setStorageBonusMb] = useState(0);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -27,11 +68,12 @@ export default function DashboardPage() {
           router.push("/login");
           return null;
         }
-        return res.json();
+        return res.json() as Promise<{ user: User; storageBonusMb: number }>;
       })
       .then((data) => {
         if (data) {
           setUser(data.user);
+          setStorageBonusMb(data.storageBonusMb);
         }
         setLoading(false);
       })
@@ -72,7 +114,7 @@ export default function DashboardPage() {
       >
         <h1>ACME Dashboard</h1>
         <button
-          onClick={handleLogout}
+          onClick={() => void handleLogout()}
           data-testid="acme-logout-button"
           style={{
             padding: "8px 16px",
@@ -101,6 +143,10 @@ export default function DashboardPage() {
         </p>
         <p>
           <strong>User ID:</strong> {user.id}
+        </p>
+        <p>
+          <strong>Bonus storage:</strong>{" "}
+          <span data-testid="acme-bonus-storage">{storageBonusMb} MB</span>
         </p>
 
         <div style={{ marginTop: "20px" }}>
@@ -142,58 +188,7 @@ export default function DashboardPage() {
       <Script
         src={refrefConfig.widgetScriptUrl}
         strategy="afterInteractive"
-        onLoad={async () => {
-          // Initialize widget when script loads
-          if (typeof window !== "undefined") {
-            try {
-              // Fetch JWT token and config from backend
-              const response = await fetch("/api/refref/token", {
-                credentials: "include",
-              });
-
-              if (!response.ok) {
-                console.error(
-                  "Failed to get RefRef token:",
-                  response.statusText,
-                );
-                return;
-              }
-
-              const responseData = await response.json();
-              console.log("[Dashboard] Token API response:", responseData);
-              const { token, productId, programId } = responseData;
-              console.log("[Dashboard] Extracted values:", {
-                token: token ? "present" : "missing",
-                productId,
-                programId,
-              });
-
-              // Initialize window.RefRef array if it doesn't exist
-              (window as any).RefRef = (window as any).RefRef || [];
-
-              // Initialize widget using push pattern (queue-based)
-              // Note: participantId is not sent to backend - the JWT 'sub' field contains the external user ID
-              (window as any).RefRef.push([
-                "init",
-                {
-                  productId,
-                  programId,
-                  participantId: user.email, // Stored locally in widget (not sent to backend)
-                  token, // JWT token with user's external ID in 'sub' field
-                },
-              ]);
-
-              console.log(
-                "RefRef widget initialized with productId:",
-                productId,
-                "programId:",
-                programId,
-              );
-            } catch (error) {
-              console.error("Error initializing RefRef widget:", error);
-            }
-          }
-        }}
+        onLoad={() => void initRefRefWidget()}
       />
     </div>
   );

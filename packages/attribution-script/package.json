@@ -1,6 +1,7 @@
 {
   "name": "@refref/attribution-script",
   "version": "0.1.0",
+  "private": true,
   "description": "Attribution script for tracking referral sources and managing attribution data",
   "type": "module",
   "main": "./dist/attribution-script.umd.js",
@@ -8,9 +9,9 @@
   "types": "./dist/types/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/types/index.d.ts",
       "import": "./dist/attribution-script.es.js",
-      "require": "./dist/attribution-script.umd.js",
-      "types": "./dist/types/index.d.ts"
+      "require": "./dist/attribution-script.umd.js"
     },
     "./dist/*": "./dist/*"
   },
@@ -19,10 +20,11 @@
   ],
   "scripts": {
     "dev": "vite --port 5174",
-    "build": "infisical run --env=dev -- vite build --mode development || vite build --mode development",
-    "build:prod": "infisical run --env=prod -- vite build --mode production || vite build --mode production",
+    "build": "vite build --mode development",
+    "build:release": "vite build --mode production",
     "clean": "rm -rf dist src/**/*.js src/**/*.js.map",
     "lint": "eslint . --report-unused-disable-directives",
+    "test:run": "vitest run",
     "test": "vitest run",
     "test:watch": "vitest",
     "preview": "vite preview",
@@ -38,10 +40,11 @@
   "devDependencies": {
     "@refref/eslint-config": "workspace:*",
     "@refref/typescript-config": "workspace:*",
-    "jsdom": "^25.0.0",
-    "typescript": "^5.9.2",
-    "vite": "^6.3.3",
-    "vite-plugin-dts": "^3.7.0",
-    "vitest": "^3.1.4"
+    "jsdom": "^30.0.1",
+    "@typescript/native": "catalog:",
+    "typescript": "catalog:",
+    "vite": "^8.2.2",
+    "vite-plugin-dts": "^5.0.3",
+    "vitest": "^4.1.11"
   }
 }

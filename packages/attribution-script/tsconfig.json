@@ -1,7 +1,6 @@
 {
   "extends": "@refref/typescript-config/base.json",
   "compilerOptions": {
-    "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"]
     },

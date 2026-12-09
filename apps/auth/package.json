@@ -1,0 +1,37 @@
+{
+  "name": "@refref/auth-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "lint": "eslint .",
+    "type:check": "tsc --noEmit",
+    "test:run": "vitest run"
+  },
+  "dependencies": {
+    "@refref/types": "workspace:*",
+    "@refref/ui": "workspace:*",
+    "@tanstack/react-router": "^1.170.40",
+    "better-auth": "^1.7.15",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "sonner": "^2.0.7",
+    "zod": "^4.5.1"
+  },
+  "devDependencies": {
+    "@refref/eslint-config": "workspace:*",
+    "@refref/typescript-config": "workspace:*",
+    "@tailwindcss/vite": "^4.3.3",
+    "@tanstack/router-plugin": "^1.168.41",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "@typescript/native": "catalog:",
+    "@vitejs/plugin-react": "^6.0.5",
+    "typescript": "catalog:",
+    "vite": "^8.2.2",
+    "vitest": "^4.1.11"
+  }
+}

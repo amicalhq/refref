@@ -13,34 +13,38 @@
     "./schema": {
       "types": "./dist/schema.d.ts",
       "import": "./dist/schema.js"
+    },
+    "./effect": {
+      "types": "./dist/effect.d.ts",
+      "import": "./dist/effect.js"
     }
   },
   "scripts": {
-    "db:generate": "infisical run --env=dev -- drizzle-kit generate || drizzle-kit generate",
-    "db:migrate": "infisical run --env=dev -- drizzle-kit migrate || drizzle-kit migrate",
-    "db:push": "infisical run --env=dev -- drizzle-kit push || drizzle-kit push",
-    "db:studio": "infisical run --env=dev -- drizzle-kit studio || drizzle-kit studio",
-    "db:seed": "infisical run --env=dev -- tsx src/seed.ts seed || tsx src/seed.ts seed",
-    "db:deleteseed": "infisical run --env=dev -- tsx src/seed.ts delete || tsx src/seed.ts delete",
-    "migrate:org-api-keys": "infisical run --env=dev -- tsx scripts/migrate-to-org-api-keys.ts || tsx scripts/migrate-to-org-api-keys.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:studio": "drizzle-kit studio",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "build": "tsc",
-    "type:check": "tsc --noEmit"
+    "build": "tsc -p tsconfig.build.json",
+    "type:check": "tsc --noEmit",
+    "test": "vitest run --project unit",
+    "test:run": "vitest run --project unit",
+    "test:db": "vitest run --project db"
   },
   "dependencies": {
-    "@paralleldrive/cuid2": "^2.2.2",
+    "@refref/api-contracts": "workspace:*",
     "@refref/id": "workspace:*",
     "@refref/types": "workspace:*",
-    "drizzle-orm": "^0.44.7",
-    "postgres": "^3.4.5",
-    "zod": "^4.0.17"
+    "drizzle-orm": "^0.45.2",
+    "effect": "4.0.0-rc.117",
+    "postgres": "^3.4.9"
   },
   "devDependencies": {
     "@refref/typescript-config": "workspace:*",
-    "@types/node": "^24.3.0",
-    "drizzle-kit": "^0.31.6",
-    "tsx": "^4.19.2",
-    "typescript": "^5.9.2"
+    "@types/node": "^24.13.3",
+    "@typescript/native": "catalog:",
+    "drizzle-kit": "^0.31.10",
+    "typescript": "catalog:",
+    "vitest": "^4.1.11"
   }
 }

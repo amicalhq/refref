@@ -1,151 +1,49 @@
-"use client";
+import { lazy, Suspense, useEffect, useState } from "react";
 
-import * as React from "react";
-import { useRouter } from "next/navigation";
-import {
-  IconUsers,
-  IconListDetails,
-  IconSearch,
-  IconSettings,
-} from "@tabler/icons-react";
-import {
-  CommandDialog,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@refref/ui/components/command";
-import { api } from "@/trpc/react";
-import { useDebounce } from "@/lib/hooks/use-debounce";
+// The dialog (cmdk, the search query) loads on the first open, so it is not
+// part of the first load of every Project page.
+const GlobalSearchDialog = lazy(() => import("./global-search-dialog"));
 
-export function GlobalSearch() {
-  const [open, setOpen] = React.useState(false);
-  const [search, setSearch] = React.useState("");
-  const debouncedSearch = useDebounce(search, 300);
-  const router = useRouter();
+/**
+ * The global search of a Project: ⌘K or Ctrl+K, or any element with
+ * `data-search-trigger`, opens it.
+ */
+export function GlobalSearch({ projectId }: { projectId: string }) {
+  const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
-  const { data: searchResults, isLoading } = api.search.global.useQuery(
-    { query: debouncedSearch || "" },
-    {
-      enabled: Boolean(
-        open && debouncedSearch && debouncedSearch.trim().length > 0,
-      ),
-    },
-  );
-
-  React.useEffect(() => {
+  useEffect(() => {
+    const show = (next: boolean | ((open: boolean) => boolean)) => {
+      setLoaded(true);
+      setOpen(next);
+    };
     const down = (e: KeyboardEvent) => {
       if (e.key === "k" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
-        setOpen((open) => !open);
+        show((current) => !current);
       }
     };
-
-    document.addEventListener("keydown", down);
-    return () => document.removeEventListener("keydown", down);
-  }, []);
-
-  React.useEffect(() => {
-    const handleSearchClick = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      const searchButton = target.closest("[data-search-trigger]");
-      if (searchButton) {
+    const click = (e: MouseEvent) => {
+      if (
+        e.target instanceof Element &&
+        e.target.closest("[data-search-trigger]")
+      ) {
         e.preventDefault();
-        setOpen(true);
+        show(true);
       }
     };
-
-    document.addEventListener("click", handleSearchClick);
-    return () => document.removeEventListener("click", handleSearchClick);
+    document.addEventListener("keydown", down);
+    document.addEventListener("click", click);
+    return () => {
+      document.removeEventListener("keydown", down);
+      document.removeEventListener("click", click);
+    };
   }, []);
 
-  const handleSelect = (url: string) => {
-    setOpen(false);
-    setSearch("");
-    router.push(url);
-  };
-
+  if (!loaded) return null;
   return (
-    <CommandDialog open={open} onOpenChange={setOpen}>
-      <CommandInput
-        placeholder="Search participants, programs, and settings..."
-        value={search}
-        onValueChange={setSearch}
-      />
-      <CommandList>
-        {!search ? (
-          <CommandEmpty>Start typing to search...</CommandEmpty>
-        ) : isLoading ? (
-          <CommandEmpty>
-            <div className="flex items-center justify-center py-6">
-              <IconSearch className="mr-2 h-4 w-4 animate-pulse" />
-              <span>Searching...</span>
-            </div>
-          </CommandEmpty>
-        ) : searchResults ? (
-          <>
-            {searchResults.participants.length > 0 && (
-              <CommandGroup heading="Participants">
-                {searchResults.participants.map((participant) => (
-                  <CommandItem
-                    key={participant.id}
-                    onSelect={() =>
-                      handleSelect(`/participants/${participant.id}`)
-                    }
-                  >
-                    <IconUsers className="mr-2 h-4 w-4" />
-                    <div className="flex flex-col">
-                      <span>{participant.email}</span>
-                      <span className="text-xs text-muted-foreground">
-                        ID: {participant.id}
-                      </span>
-                    </div>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
-
-            {searchResults.programs.length > 0 && (
-              <CommandGroup heading="Programs">
-                {searchResults.programs.map((program) => (
-                  <CommandItem
-                    key={program.id}
-                    onSelect={() => handleSelect(`/programs/${program.id}`)}
-                  >
-                    <IconListDetails className="mr-2 h-4 w-4" />
-                    <span>{program.name}</span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
-
-            {searchResults.settingsPages &&
-              searchResults.settingsPages.length > 0 && (
-                <CommandGroup heading="Settings">
-                  {searchResults.settingsPages.map((setting) => (
-                    <CommandItem
-                      key={setting.id}
-                      onSelect={() => handleSelect(setting.href)}
-                    >
-                      <IconSettings className="mr-2 h-4 w-4" />
-                      <span>{setting.name}</span>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              )}
-
-            {searchResults.participants.length === 0 &&
-              searchResults.programs.length === 0 &&
-              (!searchResults.settingsPages ||
-                searchResults.settingsPages.length === 0) && (
-                <CommandEmpty>No results found.</CommandEmpty>
-              )}
-          </>
-        ) : (
-          <CommandEmpty>No results found.</CommandEmpty>
-        )}
-      </CommandList>
-    </CommandDialog>
+    <Suspense fallback={null}>
+      <GlobalSearchDialog projectId={projectId} open={open} setOpen={setOpen} />
+    </Suspense>
   );
 }

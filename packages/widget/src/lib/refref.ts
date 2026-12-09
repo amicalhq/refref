@@ -1,40 +1,52 @@
+import { widgetInitResponseSchema } from "@refref/api-contracts/v1";
 import {
-  WidgetConfigType,
-  WidgetInitRequestType,
-  WidgetInitResponseType,
+  defaultWidgetConfig,
+  mergeWidgetConfig,
+  type WidgetConfigPatch,
+  type WidgetConfigType,
 } from "@refref/types";
-import { widgetStore } from "@/lib/store";
-import { defaultConfig } from "@/lib/config";
+import { emptyActivity, emptyBrand, widgetStore } from "@/lib/store";
+import { apiErrorOf } from "./api-error";
+import { sampleOffer } from "@refref/ui/lib/widget-samples";
+import { demoActivity, loadActivity, readSeenRewardAt } from "./rewards";
+import { SessionEnded, sendWithToken } from "./request";
+
+/** The sharing link of demo mode. */
+const demoReferralLink = "https://example.com/r/demo";
+
+interface InitParams {
+  /**
+   * The Widget JWT of the Project backend. It names the referral Program,
+   * which gives the Project, and the participant.
+   */
+  token: string;
+  /**
+   * Gets a new Widget JWT from the Project backend. When the API refuses an
+   * expired token, the Widget calls it and sends the request once more.
+   */
+  getToken?: () => Promise<string>;
+  demo?: boolean;
+  apiUrl?: string;
+  /**
+   * Renders the Widget inline in this element (or the first element that
+   * the selector matches), with no launcher.
+   */
+  mount?: string | HTMLElement;
+}
 
 export interface RefRef {
-  init: (params: {
-    productId: string;
-    participantId: string;
-    token?: string;
-    demo?: boolean;
-    apiUrl?: string;
-  }) => Promise<void>;
+  init: (params: InitParams) => Promise<void>;
   open: () => void;
   close: () => void;
   toggle: () => void;
   isOpen: boolean;
-  setConfig: (config: Partial<WidgetConfigType>) => void;
+  setConfig: (config: WidgetConfigPatch) => void;
   getConfig: () => WidgetConfigType;
-}
-
-// Helper function to safely parse cookies
-function getCookie(name: string): string | null {
-  const value = document.cookie
-    .split("; ")
-    .find((row) => row.startsWith(`${name}=`))
-    ?.split("=")[1];
-
-  return value ? decodeURIComponent(value) : null;
 }
 
 // Define the store state type
 class RefRefImpl implements RefRef {
-  private static instance: RefRefImpl;
+  private static instance?: RefRefImpl;
   private store: typeof widgetStore;
 
   private constructor() {
@@ -43,71 +55,102 @@ class RefRefImpl implements RefRef {
   }
 
   static getInstance(): RefRefImpl {
-    if (!RefRefImpl.instance) {
-      RefRefImpl.instance = new RefRefImpl();
-    }
-    return RefRefImpl.instance;
+    return (RefRefImpl.instance ??= new RefRefImpl());
   }
 
-  async init({
-    productId,
-    participantId,
-    token,
-    apiUrl,
-  }: {
-    productId: string;
-    participantId: string;
-    token?: string;
-    apiUrl?: string;
-  }) {
+  async init({ token, getToken, apiUrl, demo, mount }: InitParams) {
+    const session = this.store.getState().session + 1;
+    this.store.setState({
+      session,
+      token,
+      projectId: undefined,
+      getToken,
+      initialized: false,
+      participantId: "",
+      status: "not_enrolled",
+      referralLinks: {},
+      demo: false,
+      offer: null,
+      rewardsOnly: false,
+      activity: emptyActivity,
+      latestRewardAt: null,
+      seenRewardAt: null,
+      tab: "share",
+      mount,
+    });
+    // Demo mode shows example data and makes no network call.
+    if (demo) {
+      this.store.setState({
+        initialized: true,
+        apiUrl: undefined,
+        demo: true,
+        participantId: "demo",
+        status: "enrolled",
+        referralLinks: { demo: demoReferralLink },
+        config: { ...defaultWidgetConfig, referralLink: demoReferralLink },
+        brand: { ...emptyBrand, name: "Demo" },
+        offer: sampleOffer,
+        activity: demoActivity,
+        latestRewardAt: demoActivity.summary?.latestRewardAt ?? null,
+      });
+      return;
+    }
     try {
-      // Normal mode: make API call
-      // Check for referral code (refcode) to enable auto-attribution
-      // 1. Query string parameters (freshest intent, works even with cookies blocked, available in SSR)
-      // 2. Cookie (persistent across sessions and page navigations, but may be blocked by privacy settings)
-      const urlParams = new URLSearchParams(window.location.search);
-      const refcodeFromQuery = urlParams.get("refcode");
-      const refcodeFromCookie = getCookie("refref-refcode");
-
-      // Query string takes priority as it represents the most recent referral click
-      const refcode = refcodeFromQuery || refcodeFromCookie || undefined;
-
       // Use provided apiUrl or fall back to build-time configured URL
       const baseUrl = apiUrl ?? import.meta.env.VITE_REFREF_API_ENDPOINT!;
-      const widgetInitUrl = `${baseUrl}/v1/widget/init`;
-
-      const response = await fetch(widgetInitUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          productId,
-          refcode,
-        } satisfies WidgetInitRequestType),
-      });
+      // Init has no body: the token names the Program and the participant.
+      const response = await sendWithToken(session, token, (bearer) =>
+        fetch(`${baseUrl}/v1/widget/init`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${bearer}` },
+        }),
+      );
 
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || "Failed to initialize widget");
+        // The Widget shows only the message of the API error envelope.
+        const message =
+          (await apiErrorOf(response))?.message ??
+          "Failed to initialize widget";
+        throw response.status === 401
+          ? new SessionEnded(message)
+          : new Error(message);
       }
 
-      const data = (await response.json()) as WidgetInitResponseType;
+      const data = widgetInitResponseSchema.parse(await response.json());
+      // A later init replaced this one.
+      if (this.store.getState().session !== session) return;
 
-      this.store.setState((state) => ({
+      // Without an open enrollment, the history of the Program gives the
+      // Rewards tab only.
+      const shown = data.status === "enrolled" ? data : data.history;
+      this.store.setState({
         initialized: true,
-        token,
-        participantId,
-        productId,
-        config: {
-          ...data,
-        },
-      }));
-
-      console.log("Widget config: ", data);
-
-      // this.setConfig(data);
+        projectId: data.projectId,
+        participantId: data.participantId,
+        status: data.status,
+        apiUrl: baseUrl,
+        showBranding: shown?.showBranding ?? true,
+        referralLinks: Object.fromEntries(
+          data.referralLinks.flatMap((link) =>
+            link.url ? [[link.refCodeId, link.url]] : [],
+          ),
+        ),
+        config: shown?.widgetConfig ?? defaultWidgetConfig,
+        brand: shown?.brand ?? emptyBrand,
+        offer: data.status === "enrolled" ? data.offer : null,
+        rewardsOnly: data.status !== "enrolled" && shown !== null,
+        latestRewardAt: shown?.latestRewardAt ?? null,
+        seenRewardAt: shown
+          ? readSeenRewardAt(
+              data.projectId,
+              data.participantId,
+              shown.latestRewardAt,
+            )
+          : null,
+      });
+      // The first pages of the Rewards tab load now, while the token is
+      // fresh; the Widget shows them only for a Program.
+      if (shown) await loadActivity();
     } catch (error) {
       console.error("Failed to initialize RefRef widget:", error);
       throw error;
@@ -115,7 +158,7 @@ class RefRefImpl implements RefRef {
   }
 
   open() {
-    this.store.setState({ isOpen: true });
+    this.store.setState({ isOpen: true, anchor: null });
   }
 
   close() {
@@ -130,9 +173,9 @@ class RefRefImpl implements RefRef {
     return this.store.getState().isOpen;
   }
 
-  setConfig(config: Partial<WidgetConfigType>) {
+  setConfig(config: WidgetConfigPatch) {
     this.store.setState((state) => ({
-      config: { ...state.config, ...config },
+      config: mergeWidgetConfig(state.config, config),
     }));
   }
 
@@ -144,39 +187,66 @@ class RefRefImpl implements RefRef {
 // Initialize RefRef on window
 // Hybrid proxy pattern: supports both .push and method calls forever
 
+type RefRefCommand = [keyof RefRef, ...unknown[]];
+
+/** A command array before the script loads, then the proxy created below. */
+type RefRefGlobal =
+  RefRefCommand[] | (RefRef & { push: (command: RefRefCommand) => void });
+
 declare global {
   interface Window {
-    RefRef: any;
+    RefRef: RefRefGlobal;
   }
+}
+
+function callRefRef(api: RefRef, method: keyof RefRef, args: unknown[]) {
+  const fn = api[method];
+  if (typeof fn === "function") {
+    return (fn as (...args: unknown[]) => unknown).apply(api, args);
+  }
+}
+
+/** Runs a queued or pushed command. `init` logs its own failure. */
+function runCommand(api: RefRef, [method, ...args]: RefRefCommand) {
+  const result = callRefRef(api, method, args);
+  if (result instanceof Promise) result.catch(() => undefined);
 }
 
 // Store the real API instance and command queue
 let refRefApi: RefRef | null = null;
-const commandQueue: Array<[keyof RefRef | "push", ...any[]]> = Array.isArray(
-  window.RefRef,
-)
+const commandQueue: RefRefCommand[] = Array.isArray(window.RefRef)
   ? window.RefRef
   : [];
 
 // Proxy handler to support both .push and method calls
-const handler: ProxyHandler<any> = {
+const handler: ProxyHandler<object> = {
   get(_target, prop) {
     if (prop === "push") {
-      return (cmd: [keyof RefRef, ...any[]]) => {
-        if (refRefApi && typeof refRefApi[cmd[0]] === "function") {
-          (refRefApi as any)[cmd[0]](...cmd.slice(1));
+      return (cmd: RefRefCommand) => {
+        if (refRefApi) {
+          runCommand(refRefApi, cmd);
         } else {
           commandQueue.push(cmd);
         }
       };
     }
-    // If API is ready and method exists, call it
-    if (refRefApi && typeof refRefApi[prop as keyof RefRef] === "function") {
-      return (...args: any[]) => (refRefApi as any)[prop](...args);
+    // isOpen is state, not a command, so read it at once
+    if (prop === "isOpen") return widgetStore.getState().isOpen;
+    const method = prop as keyof RefRef;
+    // If API is ready, call the method; other properties do not exist
+    if (refRefApi) {
+      const api = refRefApi;
+      return typeof api[method] === "function"
+        ? (...args: unknown[]) => callRefRef(api, method, args)
+        : undefined;
     }
-    // Otherwise, queue the command
-    return (...args: any[]) => {
-      commandQueue.push([prop as keyof RefRef, ...args]);
+    // Otherwise, a function that runs the command if the API is ready when
+    // it is called, or else queues it. `RefRef.init({ token: await … })`
+    // reads `init` before the await, while the page loads, and calls it
+    // after the queue ran.
+    return (...args: unknown[]) => {
+      if (refRefApi) return callRefRef(refRefApi, method, args);
+      commandQueue.push([method, ...args]);
     };
   },
   // Support property access for isOpen/getConfig
@@ -185,24 +255,21 @@ const handler: ProxyHandler<any> = {
       return {
         configurable: true,
         enumerable: true,
-        value: (refRefApi as any)[prop],
+        value: refRefApi[prop],
       };
     }
     return undefined;
   },
 };
 
-window.RefRef = new Proxy({}, handler);
+window.RefRef = new Proxy({}, handler) as RefRefGlobal;
 
 export const initRefRef = () => {
   const refRef = RefRefImpl.getInstance();
   refRefApi = refRef;
   // Process any queued commands
   while (commandQueue.length > 0) {
-    const [method, ...args] = commandQueue.shift()!;
-    if (typeof (refRef as any)[method] === "function") {
-      (refRef as any)[method](...args);
-    }
+    runCommand(refRef, commandQueue.shift()!);
   }
   return refRef;
 };

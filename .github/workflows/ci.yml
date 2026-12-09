@@ -4,52 +4,65 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
-env:
-  PNPM_VERSION: 10.4.1
-  DATABASE_URL: "postgresql://placeholder"
-  BETTER_AUTH_SECRET: "placeholder-secret-for-build"
-  SKIP_ENV_VALIDATION: "true"
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
+  verify:
     runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v3
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v3
-        with:
-          node-version: 20
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v2
-        with:
-          version: ${{ env.PNPM_VERSION }}
-
-      - name: Get pnpm store directory
-        shell: bash
-        run: |
-          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
-
-      - name: Setup pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-
-      - name: Install dependencies
-        run: pnpm install
-
-      - name: Type Check
-        run: pnpm type:check
-
-      - name: Run Tests
-        run: pnpm test:run
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
         env:
-          SKIP_ENV_VALIDATION: "true"
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: refref_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # The database tests create their own databases next to this one.
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/refref_test
+    steps:
+      - uses: actions/checkout@v4
+
+      # pnpm comes from the `packageManager` field of package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Format
+        run: pnpm format:check
+
+      # One Turborepo run, so that independent tasks overlap.
+      - name: Build, type check, lint, and unit tests
+        run: pnpm turbo run build type:check lint test:run
+
+      # The test harness needs a disposable server with fsync off, and an
+      # existing database (packages/coredb/README.md, "Test databases").
+      - name: Prepare the test database
+        env:
+          PGPASSWORD: postgres
+        run: >-
+          psql -h localhost -U postgres
+          -c "ALTER SYSTEM SET fsync = off"
+          -c "ALTER SYSTEM SET full_page_writes = off"
+          -c "SELECT pg_reload_conf()"
+
+      - name: Database tests
+        run: pnpm test:db

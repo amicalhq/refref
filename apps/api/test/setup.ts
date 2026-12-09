@@ -17,25 +17,22 @@ vi.mock("@refref/coredb", async (importOriginal) => {
     onConflictDoNothing: vi.fn().mockReturnThis(),
     update: vi.fn().mockReturnThis(),
     set: vi.fn().mockReturnThis(),
-    transaction: vi.fn(async (fn) => fn(mockDb)),
-    query: {
-      program: {
-        findFirst: vi.fn().mockResolvedValue(null),
-      },
-      participant: {
-        findFirst: vi.fn().mockResolvedValue(null),
-      },
-      refcode: {
-        findFirst: vi.fn().mockResolvedValue(null),
-      },
-      productSecrets: {
-        findFirst: vi.fn().mockResolvedValue(null),
-      },
-    },
+    transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(mockDb)),
+    query: Object.fromEntries(
+      ["workspace", "project", "program", "benefitRule"].map((name) => [
+        name,
+        {
+          findFirst: vi.fn().mockResolvedValue(undefined),
+          findMany: vi.fn().mockResolvedValue([]),
+        },
+      ]),
+    ),
   };
 
   return {
     createDb: vi.fn(() => mockDb),
     schema: actual.schema, // Re-export actual schema for type checking
+    // The request limits count on the mock Database of each test.
+    consumeRequestLimit: actual.consumeRequestLimit,
   };
 });

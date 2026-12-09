@@ -1,0 +1,9 @@
+@import "@refref/ui/globals.css";
+@import "@refref/ui/fonts.css";
+
+:root {
+  /* The widest a Console page grows (lists, tables, dashboards)… */
+  --page-max-width: 80rem;
+  /* …and the width of a form or settings page. Both are centred. */
+  --content-max-width: 55rem;
+}

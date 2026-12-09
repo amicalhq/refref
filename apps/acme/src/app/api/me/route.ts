@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession, getUserById } from "@/lib/state";
+import { bonusStorage } from "@/lib/storage";
 
 export async function GET(request: NextRequest) {
   try {
@@ -31,6 +32,8 @@ export async function GET(request: NextRequest) {
         email: user.email,
         name: user.name,
       },
+      // Bonus storage that RefRef custom rewards granted.
+      storageBonusMb: bonusStorage(user.id),
     });
   } catch (error) {
     console.error("Get current user error:", error);

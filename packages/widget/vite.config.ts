@@ -1,61 +1,60 @@
-import { defineConfig } from "vite";
-import tailwindcss from "@tailwindcss/vite";
-import react from "@vitejs/plugin-react";
+import { gzipSync } from "node:zlib";
+import { defineConfig, mergeConfig, type Plugin } from "vite";
 import path from "path";
 import dts from "vite-plugin-dts";
+import { widgetViteBase } from "./vite.shared";
+
+/**
+ * The size budget of the Widget bundle that host pages load (the UMD file
+ * that `apps/assets` serves), in gzip kB. A larger production build fails.
+ */
+const budgetKB = 210;
+
+function bundleBudget(): Plugin {
+  return {
+    name: "refref-widget-budget",
+    apply: (_config, { mode }) => mode === "production",
+    generateBundle(_options, bundle) {
+      for (const output of Object.values(bundle)) {
+        if (output.type !== "chunk" || !output.fileName.includes(".umd."))
+          continue;
+        const kB = gzipSync(output.code).length / 1024;
+        if (kB > budgetKB)
+          this.error(
+            `Widget bundle budget: ${output.fileName} is ${kB.toFixed(1)} kB gzip (budget ${budgetKB} kB)`,
+          );
+      }
+    },
+  };
+}
 
 // https://vite.dev/config/
-export default defineConfig(({ mode }) => ({
-  configLoader: "runner",
-  envDir: __dirname,
-  plugins: [
-    react(),
-    tailwindcss(),
-    /* cssInjectedByJsPlugin({
-      // Inject CSS before our bundle code
-      topExecutionPriority: true,
-      // Add a unique ID to avoid conflicts
-      styleId: "widget-styles",
-    }) */ dts({
-      insertTypesEntry: true,
-      outDir: "dist/types",
-      exclude: ["src/**/*.test.ts", "src/**/*.test.tsx"],
-    }),
-  ],
-  resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-    },
-  },
-  define: {
-    "process.env.NODE_ENV": JSON.stringify(mode),
-  },
-  build: {
-    target: "esnext",
-    lib: {
-      entry: path.resolve(__dirname, "src/widget/index.tsx"),
-      name: "Widget",
-      fileName: (format) => `widget.${format}.js`,
-      formats: ["es", "umd"],
-    },
-    minify: mode === "production" ? "esbuild" : false,
-    cssCodeSplit: false,
-    sourcemap: mode !== "production",
-    outDir: "dist",
-    emptyOutDir: true,
-    rollupOptions: {
-      output: {
-        // Aggressive minification options
-        compact: true,
-        // Tree-shaking and dead code elimination
-        generatedCode: {
-          constBindings: true,
+export default defineConfig(({ mode }) =>
+  mergeConfig(widgetViteBase(mode), {
+    plugins: [
+      bundleBudget(),
+      dts({
+        insertTypesEntry: true,
+        outDirs: "dist/types",
+        exclude: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+      }),
+    ],
+    build: {
+      target: "esnext",
+      lib: {
+        entry: path.resolve(import.meta.dirname, "src/widget/index.tsx"),
+        name: "Widget",
+        fileName: (format: string) => `widget.${format}.js`,
+        formats: ["es", "umd"],
+      },
+      cssCodeSplit: false,
+      outDir: "dist",
+      emptyOutDir: true,
+      rollupOptions: {
+        treeshake: {
+          moduleSideEffects: false,
         },
       },
-      treeshake: {
-        preset: "recommended",
-        moduleSideEffects: false,
-      },
     },
-  },
-}));
+  }),
+);

@@ -4,6 +4,7 @@
  */
 
 export interface User {
+  refref?: { projectId: string };
   id: string;
   email: string;
   password: string; // In production, this would be hashed
@@ -21,9 +22,9 @@ export interface Session {
 // In-memory stores (persisted across HMR)
 // Use globalThis to survive Next.js hot module replacement
 const globalForState = globalThis as unknown as {
-  users: Map<string, User>;
-  sessions: Map<string, Session>;
-  emailToUserId: Map<string, string>;
+  users?: Map<string, User>;
+  sessions?: Map<string, Session>;
+  emailToUserId?: Map<string, string>;
 };
 
 const users = globalForState.users ?? new Map<string, User>();
@@ -110,11 +111,7 @@ export function deleteSession(sessionId: string): void {
   sessions.delete(sessionId);
 }
 
-// Debug helpers (for testing)
-export function getAllUsers(): User[] {
-  return Array.from(users.values());
-}
-
+// Debug helper (for testing)
 export function clearAllData(): void {
   users.clear();
   sessions.clear();

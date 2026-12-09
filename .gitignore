@@ -1,19 +1,10 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
 # Dependencies
 node_modules
-.pnp
-.pnp.js
 
 # Local env files
-.envrc
 .env
 .env.local
-.env.development.local
-.env.test.local
-.env.production.local
-version.py
-push-to-dockerhub.ps1
+.env.*.local
 
 # Testing
 coverage
@@ -21,38 +12,23 @@ coverage
 # Turbo
 .turbo
 
-# Vercel
-.vercel
+# TanStack Router plugin temporary files
+.tanstack
 
-# Build Outputs
+# Build outputs
 next-env.d.ts
 .next/
 out/
 build
 dist
-
+*.tsbuildinfo
 
 # Debug
 npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
+pnpm-debug.log*
 
 # Misc
 .DS_Store
 *.pem
-CLAUDE.md
-.serena
-.local
-.claude
-.infisical.json
-.wrangler
-fly.toml
-.playwright-mcp
-
-# Testing
-apps/e2e/playwright-report
-apps/e2e/test-results
-apps/e2e/.env.test
-
-# IDEs and editors
 .vscode/
+.idea/

@@ -1,5 +1,7 @@
+import { createDb } from "@refref/coredb";
 import { FastifyInstance } from "fastify";
 import { buildApp } from "../../src/app.js";
+import { parseEnv } from "../../src/env.js";
 
 let testServer: FastifyInstance | null = null;
 
@@ -11,12 +13,13 @@ export async function startTestServer(): Promise<{
     throw new Error("Test server is already running");
   }
 
-  testServer = await buildApp();
+  testServer = await buildApp({
+    env: parseEnv(process.env),
+    db: createDb("mock-url"),
+  });
 
-  const port = Math.floor(Math.random() * 10000) + 30000; // Random port between 30000-40000
-  await testServer.listen({ port, host: "127.0.0.1" });
-
-  const url = `http://127.0.0.1:${port}`;
+  // Port 0 lets the operating system choose a free port.
+  const url = await testServer.listen({ port: 0, host: "127.0.0.1" });
 
   return { server: testServer, url };
 }

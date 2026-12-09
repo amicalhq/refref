@@ -1,622 +1,489 @@
-import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Helper to clear all cookies
-function clearAllCookies() {
-  document.cookie.split(";").forEach((cookie) => {
-    const name = cookie.split("=")[0]?.trim() ?? "";
-    document.cookie = `${name}=; Max-Age=-1; Path=/`;
+type Fetch = (
+  url: string,
+  init: { body: string; credentials: string },
+) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+const answer = (status: number, body: unknown = {}) => ({
+  ok: status < 300,
+  status,
+  json: () => Promise.resolve(body),
+});
+const handled = (handle: string) => answer(200, { handle });
+const sent = (fetcher: { mock: { calls: Parameters<Fetch>[] } }) =>
+  fetcher.mock.calls.map((call) => JSON.parse(call[1].body) as unknown);
+/** The JSDOM instance of the Vitest environment; its cookie jar refuses a
+ * public suffix as a browser does. */
+declare const jsdom: {
+  reconfigure(options: { url: string }): void;
+  cookieJar: { getCookieStringSync(url: string): string };
+};
+
+let cookieWrites: string[];
+beforeEach(() => {
+  vi.resetModules();
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: (_name: string, callback: () => Promise<void>) => callback(),
+    },
   });
-}
-
-// Helper to get cookie value
-function getCookie(name: string): string | null {
-  const value = document.cookie
-    .split("; ")
-    .find((row) => row.startsWith(`${name}=`))
-    ?.split("=")[1];
-  return value ? decodeURIComponent(value) : null;
-}
-
-// Helper to create a form element
-function createForm(withDataRefRef = false): HTMLFormElement {
-  const form = document.createElement("form");
-  if (withDataRefRef) {
-    form.setAttribute("data-refref", "");
-  }
-  document.body.appendChild(form);
-  return form;
-}
-
-// Helper to get hidden field value from form
-function getHiddenFieldValue(form: HTMLFormElement): string | null {
-  const field = form.querySelector(
-    'input[type="hidden"][name="refcode"]',
-  ) as HTMLInputElement;
-  return field ? field.value : null;
-}
-
-// Helper to check if form has hidden field
-function hasHiddenField(form: HTMLFormElement): boolean {
-  return !!form.querySelector('input[type="hidden"][name="refcode"]');
-}
-
-// Helper to create a script tag with config attributes
-function createConfigScript(
-  autoAttach?: string,
-  cookieOptions?: string,
-): HTMLScriptElement {
+  document.cookie = "refref_handle=; Max-Age=0; Path=/";
+  cookieWrites = [];
+  const cookie = Object.getOwnPropertyDescriptor(Document.prototype, "cookie")!;
+  vi.spyOn(document, "cookie", "set").mockImplementation((value: string) => {
+    cookieWrites.push(value);
+    cookie.set!.call(document, value);
+  });
+  window.history.replaceState({}, "", "/?refref_handoff=signed-token&keep=1");
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  jsdom.reconfigure({ url: "http://localhost:3000/" });
+});
+/** Loads the script as a script tag with these data attributes would. */
+async function load(dataset: Record<string, string> = {}) {
   const script = document.createElement("script");
-  if (autoAttach !== undefined) {
-    script.setAttribute("data-auto-attach", autoAttach);
-  }
-  if (cookieOptions !== undefined) {
-    script.setAttribute("data-cookie-options", cookieOptions);
-  }
-  document.head.appendChild(script);
-  return script;
+  Object.assign(script.dataset, dataset);
+  vi.spyOn(document, "currentScript", "get").mockReturnValue(script);
+  return (await import("./index")).default;
 }
 
-describe("RefRef Attribution Script - End-to-End Tests", () => {
-  let cleanupScripts: HTMLScriptElement[] = [];
+describe("handoff exchange with RefRef", () => {
+  it("exchanges the handoff, keeps the handle in a first-party cookie, and removes only the handoff", async () => {
+    const fetcher = vi.fn<Fetch>().mockResolvedValue(handled("hdl_first"));
+    vi.stubGlobal("fetch", fetcher);
+    window.history.replaceState({}, "", "/signup?refref_handoff=t&keep=1#f");
+    const api = await load({ apiUrl: "https://api.example.test/" });
+    await api.capture();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledWith(
+      "https://api.example.test/v1/capture",
+      expect.objectContaining({ method: "POST", credentials: "omit" }),
+    );
+    expect(sent(fetcher)).toEqual([{ handoffToken: "t" }]);
+    expect(cookieWrites.at(-1)).toBe(
+      `refref_handle=hdl_first; Path=/; Max-Age=${90 * 86400}; SameSite=Lax`,
+    );
+    expect(document.cookie).toContain("refref_handle=hdl_first");
+    expect(window.location.href).toMatch(/\/signup\?keep=1#f$/);
+  });
+  it("presents the handle that the browser holds and writes the cookie domain", async () => {
+    document.cookie = "refref_handle=hdl_held; Path=/";
+    const fetcher = vi.fn<Fetch>().mockResolvedValue(handled("hdl_held"));
+    vi.stubGlobal("fetch", fetcher);
+    await (await load({ cookieDomain: "example.test" })).capture();
+    expect(sent(fetcher)).toEqual([
+      { handoffToken: "signed-token", handle: "hdl_held" },
+    ]);
+    expect(cookieWrites.at(-1)).toMatch(/; Domain=example\.test$/);
+  });
+  it("shares the handle with every subdomain of the registrable domain", async () => {
+    jsdom.reconfigure({
+      url: "https://www.acme.co.uk/?refref_handoff=signed-token",
+    });
+    vi.stubGlobal("fetch", vi.fn<Fetch>().mockResolvedValue(handled("hdl_1")));
+    await (await load()).capture();
+    expect(cookieWrites.at(-1)).toMatch(/; Secure; Domain=acme\.co\.uk$/);
+    // A subdomain gets the handle, and no test cookie is left.
+    expect(jsdom.cookieJar.getCookieStringSync("https://app.acme.co.uk/")).toBe(
+      "refref_handle=hdl_1",
+    );
+  });
+  it("sends no request and writes no cookie without a handoff", async () => {
+    window.history.replaceState({}, "", "/?refcode=untrusted");
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    await (await load()).capture();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(cookieWrites).toEqual([]);
+  });
+  it("shares one exchange and captures a newer same-document arrival before it resolves", async () => {
+    let resolveFirst!: (value: ReturnType<typeof answer>) => void;
+    const fetcher = vi
+      .fn<Fetch>()
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+      )
+      .mockResolvedValue(handled("hdl_first"));
+    vi.stubGlobal("fetch", fetcher);
+    const api = await load();
+    const pending = api.capture();
+    expect(api.capture()).toBe(pending);
+    window.history.replaceState({}, "", "/signup?refref_handoff=newer#form");
+    resolveFirst(handled("hdl_first"));
+    await pending;
+    // The second exchange presents the handle that the first one stored.
+    expect(sent(fetcher)).toEqual([
+      { handoffToken: "signed-token" },
+      { handoffToken: "newer", handle: "hdl_first" },
+    ]);
+    expect(window.location.href).toMatch(/\/signup#form$/);
+  });
+  it.each([
+    ["a server error", () => Promise.resolve(answer(503))],
+    ["a rate limit", () => Promise.resolve(answer(429))],
+    ["a network failure", () => Promise.reject(new TypeError("offline"))],
+  ])(
+    "keeps the handoff after %s, never rejects, and retries on the next capture",
+    async (_case, failure) => {
+      const fetcher = vi.fn<Fetch>().mockImplementation(failure);
+      vi.stubGlobal("fetch", fetcher);
+      const api = await load();
+      await expect(api.capture()).resolves.toBeUndefined();
+      expect(window.location.search).toContain("refref_handoff=signed-token");
+      expect(cookieWrites).toEqual([]);
+      const failed = fetcher.mock.calls.length;
+      fetcher.mockResolvedValue(handled("hdl_retry"));
+      await api.capture();
+      expect(fetcher).toHaveBeenCalledTimes(failed + 1);
+      expect(window.location.search).toBe("?keep=1");
+      expect(document.cookie).toContain("refref_handle=hdl_retry");
+    },
+  );
+  it("removes a refused handoff and keeps the cookie", async () => {
+    document.cookie = "refref_handle=hdl_held; Path=/";
+    cookieWrites = [];
+    vi.stubGlobal("fetch", vi.fn<Fetch>().mockResolvedValue(answer(400)));
+    await (await load()).capture();
+    expect(window.location.search).toBe("?keep=1");
+    expect(cookieWrites).toEqual([]);
+    expect(document.cookie).toContain("refref_handle=hdl_held");
+  });
+  it("captures without Web Locks", async () => {
+    vi.stubGlobal("navigator", {});
+    const fetcher = vi.fn<Fetch>().mockResolvedValue(handled("hdl_unlocked"));
+    vi.stubGlobal("fetch", fetcher);
+    await (await load()).capture();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(document.cookie).toContain("refref_handle=hdl_unlocked");
+  });
+});
+
+describe("mobile apps", () => {
+  const app = {
+    playPackageName: "com.acme.app",
+    appStoreId: "1234567890",
+    androidRedirect: true,
+    iosInterstitial: true,
+    brand: {
+      name: "Acme",
+      logoUrl: "https://cdn.acme.test/logo.png",
+      logoDarkUrl: "https://cdn.acme.test/logo-dark.png",
+      iconUrl: "https://cdn.acme.test/icon.png",
+      color: "#0e7490",
+    },
+    showBranding: true,
+  };
+  const agents = {
+    android:
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36",
+    androidTablet:
+      "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+    iPhone:
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+    // iPadOS reports a desktop browser.
+    iPad: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+    desktop:
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+  };
+  const playUrl = (pkg: string) =>
+    `https://play.google.com/store/apps/details?id=${pkg}&referrer=refref_handle%3Dhdl_phone`;
 
   beforeEach(() => {
-    // Stop any running observers from previous tests
-    if (window.RefRefAttribution) {
-      try {
-        window.RefRefAttribution.stopObserver();
-      } catch (e) {
-        // Ignore errors if already stopped
-      }
-    }
-
-    // Reset window.RefRefAttribution
-    // @ts-ignore
-    delete window.RefRefAttribution;
-
-    // Reset modules to allow fresh initialization
-    vi.resetModules();
-
-    // Clear all cookies
-    clearAllCookies();
-
-    // Clear document body and head
-    document.body.innerHTML = "";
-    cleanupScripts.forEach((script) => script.remove());
-    cleanupScripts = [];
-
-    // Clear any existing script tags with config attributes
-    document
-      .querySelectorAll("script[data-auto-attach], script[data-cookie-options]")
-      .forEach((script) => script.remove());
+    // JSDOM has no constructable stylesheets in shadow roots.
+    Object.defineProperty(ShadowRoot.prototype, "adoptedStyleSheets", {
+      configurable: true,
+      writable: true,
+      value: [],
+    });
   });
-
   afterEach(() => {
-    // Stop any running observers
-    if (window.RefRefAttribution) {
-      try {
-        window.RefRefAttribution.stopObserver();
-      } catch (e) {
-        // Ignore errors
-      }
-    }
-
-    // Cleanup
-    cleanupScripts.forEach((script) => script.remove());
-    clearAllCookies();
+    Reflect.deleteProperty(ShadowRoot.prototype, "adoptedStyleSheets");
+    document.body.replaceChildren();
   });
 
-  describe("Auto-attach modes", () => {
-    it('should only attach to forms with data-refref attribute in default "data-refref" mode', async () => {
-      // Setup environment
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=TEST123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      // Create forms BEFORE loading script
-      const formWith = createForm(true);
-      const formWithout = createForm(false);
-
-      // Load script (auto-initializes)
-      await import("./index");
-
-      // Wait for initialization
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      // Verify behavior
-      expect(hasHiddenField(formWith)).toBe(true);
-      expect(getHiddenFieldValue(formWith)).toBe("TEST123");
-      expect(hasHiddenField(formWithout)).toBe(false);
+  /**
+   * Loads the script on a browser with this user agent; the capture answers
+   * with the body. JSDOM does not navigate, so the location records the
+   * navigations of the script.
+   */
+  async function arrive(
+    userAgent: string,
+    body: unknown,
+    dataset: Record<string, string> = {},
+    browser: Record<string, unknown> = {},
+  ) {
+    const writeText = vi
+      .fn<(text: string) => Promise<void>>()
+      .mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", {
+      userAgent,
+      clipboard: { writeText },
+      ...browser,
     });
-
-    it('should attach to all forms in "all" mode', async () => {
-      // Setup environment
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=TEST123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      // Create config script tag
-      const script = createConfigScript("all");
-      cleanupScripts.push(script);
-
-      // Create forms
-      const form1 = createForm(true);
-      const form2 = createForm(false);
-      const form3 = createForm(false);
-
-      // Load script
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      // All forms should have hidden field
-      expect(hasHiddenField(form1)).toBe(true);
-      expect(getHiddenFieldValue(form1)).toBe("TEST123");
-      expect(hasHiddenField(form2)).toBe(true);
-      expect(getHiddenFieldValue(form2)).toBe("TEST123");
-      expect(hasHiddenField(form3)).toBe(true);
-      expect(getHiddenFieldValue(form3)).toBe("TEST123");
-    });
-
-    it('should not attach to any forms in "false" mode', async () => {
-      // Setup environment
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=TEST123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      // Create config script tag
-      const script = createConfigScript("false");
-      cleanupScripts.push(script);
-
-      // Create forms
-      const form1 = createForm(true);
-      const form2 = createForm(false);
-
-      // Load script
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      // No automatic attachment
-      expect(hasHiddenField(form1)).toBe(false);
-      expect(hasHiddenField(form2)).toBe(false);
-    });
+    const replace = vi.fn<(url: string) => void>();
+    const assign = vi.fn<(url: string) => void>();
+    // The other properties read the real location, which has no
+    // configurable property to proxy.
+    const location = window.location;
+    vi.stubGlobal(
+      "location",
+      new Proxy(
+        {},
+        {
+          get: (_target, key) =>
+            key === "replace"
+              ? replace
+              : key === "assign"
+                ? assign
+                : (Reflect.get(location, key) as unknown),
+        },
+      ),
+    );
+    const fetcher = vi.fn<Fetch>().mockResolvedValue(answer(200, body));
+    vi.stubGlobal("fetch", fetcher);
+    const api = await load(dataset);
+    await api.capture();
+    return { replace, assign, writeText, fetcher, api };
+  }
+  const interstitial = () =>
+    document.querySelector("refref-app-interstitial")?.shadowRoot ?? null;
+  const button = (name: string) => {
+    const found = [...(interstitial()?.querySelectorAll("button") ?? [])].find(
+      (node) => node.textContent === name,
+    );
+    if (!found) throw new Error(`No button ${name}`);
+    return found;
+  };
+  /** A capture response with the app, with these changes. */
+  const respond = (changes: Record<string, unknown> = {}) => ({
+    handle: "hdl_phone",
+    app: { ...app, ...changes },
   });
 
-  describe("Cookie configuration", () => {
-    it("should set cookie with default options", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=TEST123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
+  it.each([agents.android, agents.iPhone])(
+    "does nothing when the capture response has no app (%s)",
+    async (agent) => {
+      const { replace, assign } = await arrive(agent, { handle: "hdl_phone" });
+      expect(document.cookie).toContain("refref_handle=hdl_phone");
+      expect(replace).not.toHaveBeenCalled();
+      expect(assign).not.toHaveBeenCalled();
+      expect(interstitial()).toBeNull();
+    },
+  );
 
-      const setSpy = vi.spyOn(document, "cookie", "set");
+  it.each([
+    ["a desktop browser", agents.desktop],
+    ["an iPad", agents.iPad],
+    ["an Android tablet", agents.androidTablet],
+  ])("does nothing on %s", async (_case, agent) => {
+    const { replace } = await arrive(agent, respond());
+    expect(replace).not.toHaveBeenCalled();
+    expect(interstitial()).toBeNull();
+  });
 
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
+  it("does nothing without a handoff on this page load", async () => {
+    window.history.replaceState({}, "", "/?refcode=untrusted");
+    document.cookie = "refref_handle=hdl_phone; Path=/";
+    const { replace, fetcher } = await arrive(agents.android, respond());
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(interstitial()).toBeNull();
+  });
 
-      // Cookie should be set
-      expect(getCookie("refref-refcode")).toBe("TEST123");
+  it("sends an Android phone to Google Play with the handle in the install referrer", async () => {
+    const { replace } = await arrive(agents.android, respond());
+    expect(replace).toHaveBeenCalledExactlyOnceWith(playUrl("com.acme.app"));
+    expect(document.cookie).toContain("refref_handle=hdl_phone");
+    expect(window.location.search).toBe("?keep=1");
+    expect(interstitial()).toBeNull();
+  });
 
-      // Verify default options
-      const cookieString = setSpy.mock.calls[0]?.[0];
-      expect(cookieString).toBeDefined();
-      expect(cookieString).toContain("Path=/");
-      expect(cookieString).toContain("Max-Age=7776000");
-      expect(cookieString).toContain("SameSite=Lax");
-
-      setSpy.mockRestore();
-    });
-
-    it("should apply custom cookie options from data-cookie-options", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=TEST123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      // Create config script with custom cookie options
-      const script = createConfigScript(
-        undefined,
-        JSON.stringify({
-          Domain: ".example.com",
-          "Max-Age": 3600,
-          SameSite: "Strict",
-        }),
+  it.each([
+    ["a tablet agent with a mobile hint", agents.androidTablet, true, {}, 1],
+    ["a phone agent with a desktop hint", agents.android, false, {}, 0],
+    ["the switch off", agents.android, true, { androidRedirect: false }, 0],
+  ])(
+    "prefers the client hint for an Android phone and needs the switch: %s",
+    async (_case, agent, mobile, changes, redirects) => {
+      const { replace } = await arrive(
+        agent,
+        respond(changes),
+        {},
+        { userAgentData: { mobile } },
       );
-      cleanupScripts.push(script);
+      expect(replace).toHaveBeenCalledTimes(redirects);
+    },
+  );
 
-      const setSpy = vi.spyOn(document, "cookie", "set");
+  it("shows the iOS interstitial, copies a link with the handle, and then opens the App Store", async () => {
+    const { assign, writeText, replace } = await arrive(
+      agents.iPhone,
+      respond(),
+    );
+    expect(replace).not.toHaveBeenCalled();
+    const root = interstitial();
+    const dialog = root?.querySelector('[role="dialog"]');
+    expect(dialog?.getAttribute("aria-modal")).toBe("true");
+    expect(root?.getElementById("title")?.textContent).toBe(
+      "Get Acme on the App Store",
+    );
+    expect(root?.querySelector(".name")?.textContent).toBe("Acme");
+    expect(root?.getElementById("note")?.textContent).toMatch(/copies a link/);
+    expect(root?.querySelector("img")?.getAttribute("src")).toBe(
+      app.brand.logoUrl,
+    );
+    expect(
+      root
+        ?.querySelector('source[media="(prefers-color-scheme: dark)"]')
+        ?.getAttribute("srcset"),
+    ).toBe(app.brand.logoDarkUrl);
+    expect(
+      root?.querySelector<HTMLAnchorElement>("a.badge")?.getAttribute("href"),
+    ).toBe("https://refref.ai");
+    expect(root?.adoptedStyleSheets).toHaveLength(1);
+    // Focus moves into the dialog.
+    expect(root?.activeElement).toBe(button("Open the App Store"));
+    button("Open the App Store").click();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(
+      "http://localhost:3000/?refref_handle=hdl_phone",
+    );
+    await vi.waitFor(() =>
+      expect(assign).toHaveBeenCalledExactlyOnceWith(
+        "https://apps.apple.com/app/id1234567890",
+      ),
+    );
+  });
 
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      const cookieString = setSpy.mock.calls[0]?.[0];
-      expect(cookieString).toContain("Domain=.example.com");
-      expect(cookieString).toContain("Max-Age=3600");
-      expect(cookieString).toContain("SameSite=Strict");
-
-      setSpy.mockRestore();
-    });
-
-    it("should auto-detect Secure attribute on HTTPS", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=TEST123", protocol: "https:" },
-        writable: true,
-        configurable: true,
-      });
-
-      const setSpy = vi.spyOn(document, "cookie", "set");
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      const cookieString = setSpy.mock.calls[0]?.[0];
-      expect(cookieString).toContain("Secure");
-
-      setSpy.mockRestore();
-    });
-
-    it("should NOT add Secure attribute on HTTP", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=TEST123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      const setSpy = vi.spyOn(document, "cookie", "set");
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      const cookieString = setSpy.mock.calls[0]?.[0];
-      expect(cookieString).not.toContain("Secure");
-
-      setSpy.mockRestore();
-    });
-
-    it("should handle invalid JSON in data-cookie-options gracefully", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=TEST123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      const consoleWarnSpy = vi
-        .spyOn(console, "warn")
-        .mockImplementation(() => {});
-
-      // Create script with invalid JSON
-      const script = createConfigScript(undefined, "{invalid-json}");
-      cleanupScripts.push(script);
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      // Should log warning
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        expect.stringContaining("Failed to parse data-cookie-options JSON"),
-        expect.anything(),
+  it("keeps the focus in the dialog: Tab and Shift+Tab cycle its controls", async () => {
+    await arrive(agents.iPhone, respond());
+    const root = interstitial();
+    const tab = (shiftKey = false) =>
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true }),
       );
-
-      // Cookie should still be set with defaults
-      expect(getCookie("refref-refcode")).toBe("TEST123");
-
-      consoleWarnSpy.mockRestore();
-    });
+    const badge = root?.querySelector("a.badge");
+    tab();
+    expect(root?.activeElement).toBe(button("Continue on the website"));
+    tab();
+    expect(root?.activeElement).toBe(badge);
+    tab();
+    expect(root?.activeElement).toBe(button("Open the App Store"));
+    tab(true);
+    expect(root?.activeElement).toBe(badge);
   });
 
-  describe("Referral code handling", () => {
-    it("should extract refcode from URL parameter and set cookie", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=URL123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      expect(getCookie("refref-refcode")).toBe("URL123");
-      expect(window.RefRefAttribution.getCode()).toBe("URL123");
-    });
-
-    it("should use existing cookie value when no URL parameter", async () => {
-      // Set cookie manually before loading script
-      document.cookie = "refref-refcode=EXISTING123; Path=/";
-
-      Object.defineProperty(window, "location", {
-        value: { search: "", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      expect(window.RefRefAttribution.getCode()).toBe("EXISTING123");
-    });
-
-    it("should refresh cookie when URL parameter overrides existing cookie", async () => {
-      // Set old cookie
-      document.cookie = "refref-refcode=OLD123; Path=/";
-
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=NEW123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      expect(getCookie("refref-refcode")).toBe("NEW123");
-      expect(window.RefRefAttribution.getCode()).toBe("NEW123");
-    });
-
-    it("should NOT attach to forms when no referral code exists", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      // Create forms
-      const form1 = createForm(true);
-      const form2 = createForm(false);
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      // No forms should have hidden fields (no refcode)
-      expect(hasHiddenField(form1)).toBe(false);
-      expect(hasHiddenField(form2)).toBe(false);
-    });
+  it("replaces an open interstitial when a later arrival on the page shows one", async () => {
+    for (const old of document.querySelectorAll("refref-app-interstitial"))
+      old.remove();
+    const { api } = await arrive(agents.iPhone, respond());
+    window.history.replaceState({}, "", "/?refref_handoff=second-token");
+    await api.capture();
+    expect(document.querySelectorAll("refref-app-interstitial")).toHaveLength(
+      1,
+    );
   });
 
-  describe("Dynamic form detection", () => {
-    it("should attach to dynamically added forms in 'all' mode", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=DYNAMIC123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      const script = createConfigScript("all");
-      cleanupScripts.push(script);
-
-      // Load script first
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      // Then add form dynamically
-      const dynamicForm = createForm(false);
-
-      // Wait for MutationObserver
-      await new Promise((resolve) => setTimeout(resolve, 150));
-
-      expect(hasHiddenField(dynamicForm)).toBe(true);
-      expect(getHiddenFieldValue(dynamicForm)).toBe("DYNAMIC123");
-    });
-
-    it("should attach to dynamically added forms with data-refref in 'data-refref' mode", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=DYNAMIC123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      // Load script (default mode is "data-refref")
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      // Add forms dynamically
-      const formWith = createForm(true);
-      const formWithout = createForm(false);
-
-      // Wait for MutationObserver
-      await new Promise((resolve) => setTimeout(resolve, 150));
-
-      expect(hasHiddenField(formWith)).toBe(true);
-      expect(getHiddenFieldValue(formWith)).toBe("DYNAMIC123");
-      expect(hasHiddenField(formWithout)).toBe(false);
-    });
-
-    it("should detect forms added inside containers", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=CONTAINER123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      const script = createConfigScript("all");
-      cleanupScripts.push(script);
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      // Add container with form inside
-      const container = document.createElement("div");
-      const form = document.createElement("form");
-      container.appendChild(form);
-      document.body.appendChild(container);
-
-      // Wait for MutationObserver
-      await new Promise((resolve) => setTimeout(resolve, 150));
-
-      expect(hasHiddenField(form)).toBe(true);
-      expect(getHiddenFieldValue(form)).toBe("CONTAINER123");
-    });
+  it.each([
+    [
+      "the copy is refused",
+      { writeText: () => Promise.reject(new Error("NotAllowedError")) },
+    ],
+    // An insecure page has no Clipboard API.
+    ["the page has no Clipboard API", null],
+  ])("opens the App Store when %s", async (_case, clipboard) => {
+    const { assign } = await arrive(
+      agents.iPhone,
+      respond(),
+      {},
+      { clipboard },
+    );
+    button("Open the App Store").click();
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledOnce());
   });
 
-  describe("Public API", () => {
-    it("should expose window.RefRefAttribution.getCode()", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=API123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      expect(window.RefRefAttribution).toBeDefined();
-      expect(typeof window.RefRefAttribution.getCode).toBe("function");
-      expect(window.RefRefAttribution.getCode()).toBe("API123");
-    });
-
-    it("should return undefined from getCode() when no referral code", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      expect(window.RefRefAttribution.getCode()).toBeUndefined();
-    });
-
-    it("should allow manual form attachment via attachTo()", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=MANUAL123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      const script = createConfigScript("false");
-      cleanupScripts.push(script);
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      const form = createForm(false);
-
-      // Forms should NOT be attached automatically
-      expect(hasHiddenField(form)).toBe(false);
-
-      // Manually attach using API
-      window.RefRefAttribution.attachTo(form);
-
-      // Now it should be attached
-      expect(hasHiddenField(form)).toBe(true);
-      expect(getHiddenFieldValue(form)).toBe("MANUAL123");
-    });
-
-    it("should stop MutationObserver via stopObserver()", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=STOP123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      const script = createConfigScript("all");
-      cleanupScripts.push(script);
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      // Stop observer
-      window.RefRefAttribution.stopObserver();
-
-      // Add form after stopping
-      const form = createForm(false);
-
-      await new Promise((resolve) => setTimeout(resolve, 150));
-
-      // Should NOT be attached (observer stopped)
-      expect(hasHiddenField(form)).toBe(false);
-    });
+  it.each([
+    ["its secondary button", () => button("Continue on the website").click()],
+    [
+      "Escape",
+      () =>
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
+    ],
+  ])("dismisses the interstitial with %s", async (_case, dismiss) => {
+    const { assign } = await arrive(agents.iPhone, respond());
+    dismiss();
+    expect(interstitial()).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
   });
 
-  describe("Multiple forms", () => {
-    it("should attach to multiple forms on the page", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=MULTI123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      const script = createConfigScript("all");
-      cleanupScripts.push(script);
-
-      // Create multiple forms
-      const forms = Array.from({ length: 5 }, () => createForm(false));
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      // All forms should have hidden field
-      forms.forEach((form) => {
-        expect(hasHiddenField(form)).toBe(true);
-        expect(getHiddenFieldValue(form)).toBe("MULTI123");
-      });
-    });
-
-    it("should use field name 'refcode' for all hidden inputs", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=FIELDNAME123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      const form = createForm(true);
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      const hiddenField = form.querySelector(
-        'input[type="hidden"]',
-      ) as HTMLInputElement;
-      expect(hiddenField).toBeTruthy();
-      expect(hiddenField.name).toBe("refcode");
-      expect(hiddenField.value).toBe("FIELDNAME123");
-    });
+  it("shows the icon without a logo and no badge when the Program hides it", async () => {
+    await arrive(
+      agents.iPhone,
+      respond({
+        brand: { ...app.brand, logoUrl: null },
+        showBranding: false,
+      }),
+    );
+    const root = interstitial();
+    expect(root?.querySelector("img")?.getAttribute("src")).toBe(
+      app.brand.iconUrl,
+    );
+    expect(root?.querySelector("source")).toBeNull();
+    expect(root?.querySelector("a.badge")).toBeNull();
   });
 
-  describe("Script tag configuration", () => {
-    it("should use last script tag when multiple exist", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=TEST123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      // Create multiple script tags
-      const script1 = createConfigScript("false");
-      const script2 = createConfigScript("all"); // This should win
-      cleanupScripts.push(script1, script2);
-
-      const form = createForm(false);
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      // Should use "all" mode (from last script tag)
-      expect(hasHiddenField(form)).toBe(true);
-    });
-
-    it("should fall back to default when no config script exists", async () => {
-      Object.defineProperty(window, "location", {
-        value: { search: "?refcode=DEFAULT123", protocol: "http:" },
-        writable: true,
-        configurable: true,
-      });
-
-      const formWith = createForm(true);
-      const formWithout = createForm(false);
-
-      await import("./index");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      // Should use default "data-refref" mode
-      expect(hasHiddenField(formWith)).toBe(true);
-      expect(hasHiddenField(formWithout)).toBe(false);
-    });
+  it.each([
+    ["its switch", { iosInterstitial: false }, false],
+    ["constructable stylesheets", {}, true],
+  ])("shows no interstitial without %s", async (_case, changes, noSheets) => {
+    if (noSheets)
+      Reflect.deleteProperty(ShadowRoot.prototype, "adoptedStyleSheets");
+    await arrive(agents.iPhone, respond(changes));
+    expect(interstitial()).toBeNull();
   });
+
+  it.each([agents.android, agents.iPhone])(
+    'turns the behavior off on a page with data-mobile="off" (%s)',
+    async (agent) => {
+      const { replace } = await arrive(agent, respond(), { mobile: "off" });
+      expect(replace).not.toHaveBeenCalled();
+      expect(interstitial()).toBeNull();
+      expect(document.cookie).toContain("refref_handle=hdl_phone");
+    },
+  );
+
+  it.each([
+    ["com.acme.beta", "com.acme.beta"],
+    ["acme", "com.acme.app"],
+    ["com.acme.app; x=1", "com.acme.app"],
+  ])(
+    "takes data-play-package %j and ignores an invalid one",
+    async (playPackage, expected) => {
+      const { replace } = await arrive(agents.android, respond(), {
+        playPackage,
+      });
+      expect(replace).toHaveBeenCalledExactlyOnceWith(playUrl(expected));
+    },
+  );
+
+  it.each([
+    [" 987 ", "987"],
+    ["id987", "1234567890"],
+  ])(
+    "takes data-app-store-id %j and ignores an invalid one",
+    async (appStoreId, expected) => {
+      const { assign } = await arrive(agents.iPhone, respond(), {
+        appStoreId,
+      });
+      button("Open the App Store").click();
+      await vi.waitFor(() =>
+        expect(assign).toHaveBeenCalledExactlyOnceWith(
+          `https://apps.apple.com/app/id${expected}`,
+        ),
+      );
+    },
+  );
 });

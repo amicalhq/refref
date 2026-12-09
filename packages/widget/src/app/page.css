@@ -1,0 +1,12 @@
+/*
+ * The app page of the Widget. The background is transparent and the scheme
+ * is the system's, so the theme mode `auto` follows the system. main.tsx
+ * sets the system font.
+ */
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0;
+}

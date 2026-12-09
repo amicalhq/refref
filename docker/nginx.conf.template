@@ -1,0 +1,17 @@
+# One single-page app: the files of `/usr/share/nginx/html/${APP}` on port
+# ${PORT}. The nginx image fills in APP and PORT from the environment of the
+# container. An unknown path gets `index.html`, and the router of the app
+# reads the path.
+server {
+  listen ${PORT};
+  root /usr/share/nginx/html/${APP};
+
+  location / {
+    try_files $uri /index.html;
+  }
+
+  # The file names of a build hold a content hash; `index.html` does not.
+  location = /index.html {
+    add_header Cache-Control "no-cache";
+  }
+}

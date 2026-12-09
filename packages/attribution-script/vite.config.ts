@@ -4,25 +4,24 @@ import { resolve } from "path";
 import path from "path";
 
 export default defineConfig(({ mode }) => ({
-  configLoader: "runner",
-  envDir: __dirname,
+  envDir: import.meta.dirname,
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
   plugins: [
     // to emit types for dev purposes?
     dts({
       insertTypesEntry: true,
-      outDir: "dist/types",
+      outDirs: "dist/types",
       exclude: ["src/**/*.test.ts"],
     }),
   ],
   build: {
     target: "esnext",
     lib: {
-      entry: resolve(__dirname, "src/index.ts"),
+      entry: resolve(import.meta.dirname, "src/index.ts"),
       name: "RefRefAttribution",
       fileName: (format) => `attribution-script.${format}.js`,
       formats: ["es", "umd"],
@@ -33,14 +32,7 @@ export default defineConfig(({ mode }) => ({
     outDir: "dist",
     emptyOutDir: true,
     rollupOptions: {
-      output: {
-        compact: true,
-        generatedCode: {
-          constBindings: true,
-        },
-      },
       treeshake: {
-        preset: "recommended",
         moduleSideEffects: false,
       },
     },

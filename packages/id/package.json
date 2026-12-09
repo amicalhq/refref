@@ -18,19 +18,21 @@
   "scripts": {
     "build": "bunchee",
     "dev": "bunchee --watch",
-    "test": "vitest run",
+    "lint": "eslint .",
+    "test": "vitest run --maxWorkers=25%",
+    "test:run": "vitest run --maxWorkers=25%",
     "test:watch": "vitest",
     "type:check": "tsc --noEmit"
   },
   "dependencies": {
-    "@paralleldrive/cuid2": "^2.2.2"
+    "nanoid": "^6.0.1"
   },
   "devDependencies": {
-    "@refref/eslint-config": "workspace:*",
     "@refref/typescript-config": "workspace:*",
-    "@types/node": "^22.15.3",
-    "bunchee": "^6.4.0",
-    "typescript": "^5.8.3",
-    "vitest": "^3.1.4"
+    "@types/node": "^24.13.3",
+    "@typescript/native": "catalog:",
+    "bunchee": "^7.0.0",
+    "typescript": "catalog:",
+    "vitest": "^4.1.11"
   }
 }

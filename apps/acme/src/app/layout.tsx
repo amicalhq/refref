@@ -3,8 +3,8 @@ import Script from "next/script";
 import { refrefConfig } from "@/lib/refref-config";
 
 export const metadata: Metadata = {
-  title: "ACME - Test Application",
-  description: "Test application for RefRef integration testing and demos",
+  title: "ACME - RefRef demo store",
+  description: "A demo store that sends its signups and purchases to RefRef",
 };
 
 export default function RootLayout({
@@ -19,11 +19,11 @@ export default function RootLayout({
       >
         {children}
 
-        {/* RefRef Attribution Script */}
+        {/* The RefRef landing script exchanges a referral handoff with the API. */}
         <Script
           src={refrefConfig.attributionScriptUrl}
           strategy="afterInteractive"
-          data-product-id={refrefConfig.productId}
+          data-api-url={refrefConfig.apiUrl}
         />
       </body>
     </html>

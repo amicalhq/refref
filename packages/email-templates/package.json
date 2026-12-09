@@ -24,23 +24,24 @@
   "scripts": {
     "build": "bunchee",
     "clean": "rm -rf dist",
-    "dev": "email dev --dir ./src/templates -p 3005",
+    "dev": "email dev --dir ./src/templates -p 3010",
     "lint": "eslint src/",
     "type:check": "tsc --noEmit"
   },
   "dependencies": {
-    "@react-email/components": "^0.0.29",
-    "@react-email/render": "^1.0.3",
-    "react": "^19.2.3"
+    "@react-email/components": "^1.0.12",
+    "@react-email/render": "^2.1.0",
+    "react": "^19.2.8"
   },
   "devDependencies": {
-    "@refref/eslint-config": "workspace:*",
+    "@react-email/ui": "6.11.0",
     "@refref/typescript-config": "workspace:*",
-    "@types/node": "^22.15.3",
-    "@types/react": "^19.2.0",
-    "bunchee": "^6.4.0",
-    "eslint": "^9.26.0",
-    "react-email": "^3.0.3",
-    "typescript": "5.8.3"
+    "@types/node": "^24.13.3",
+    "@types/react": "^19.2.18",
+    "bunchee": "^7.0.0",
+    "eslint": "^9.39.5",
+    "react-email": "6.11.0",
+    "@typescript/native": "catalog:",
+    "typescript": "catalog:"
   }
 }

@@ -1,145 +1,71 @@
-# Console app
+# RefRef Console
 
-This is a [T3 Stack](https://create.t3.gg/) product bootstrapped with `create-t3-app`.
+`@refref/webapp` is the Console of RefRef for the operators of a tenant: a Vite single-page app with React 19, TanStack Router, and TanStack Query. It has no server. It calls the Console REST API (`/apps/v1`) and Better Auth on [core](../core) with the core session cookie. A signed-out user goes to the [auth app](../auth).
 
-## What's next? How do I make an app with this?
+## Run and verify
 
-We try to keep this product as simple as possible, so you can start with just the scaffolding we set up for you, and add additional things later when they become necessary.
-
-If you are not familiar with the different technologies used in this product, please refer to the respective docs. If you still are in the wind, please join our [Discord](https://t3.gg/discord) and ask for help.
-
-- [Next.js](https://nextjs.org)
-- [NextAuth.js](https://next-auth.js.org)
-- [Prisma](https://prisma.io)
-- [Drizzle](https://orm.drizzle.team)
-- [Tailwind CSS](https://tailwindcss.com)
-- [tRPC](https://trpc.io)
-
-## Learn More
-
-To learn more about the [T3 Stack](https://create.t3.gg/), take a look at the following resources:
-
-- [Documentation](https://create.t3.gg/)
-- [Learn the T3 Stack](https://create.t3.gg/en/faq#what-learning-resources-are-currently-available) — Check out these awesome tutorials
-
-You can check out the [create-t3-app GitHub repository](https://github.com/t3-oss/create-t3-app) — your feedback and contributions are welcome!
-
-## How do I deploy this?
-
-Follow our deployment guides for [Vercel](https://create.t3.gg/en/deployment/vercel), [Netlify](https://create.t3.gg/en/deployment/netlify) and [Docker](https://create.t3.gg/en/deployment/docker) for more information.
-
-## Authentication and Route Protection
-
-This product implements a comprehensive authentication system with multiple layers of protection:
-
-### Route Protection Layers
-
-1. **Middleware Protection (Server-side)**
-   - Implemented in `src/middleware.ts`
-   - Intercepts all requests and verifies authentication status
-   - Redirects unauthenticated users from protected routes
-   - Redirects authenticated users from auth pages
-
-2. **Layout Route Groups (Server-side)**
-   - Protected routes use the `(dashboard)` route group with auth verification
-   - Auth routes use the `auth` route group with redirect-if-authenticated logic
-
-3. **Client Components (Client-side)**
-   - `<ProtectedClientRoute>` - Component wrapper for client pages that need auth
-   - `<PublicClientRoute>` - Component wrapper to redirect authenticated users
-
-4. **Custom Hook (Client-side)**
-   - `useAuthGuard` - Hook for client components that need auth guards
-
-### Usage Examples
-
-**Server-side Protected Routes:**
-
-- Place pages in the `(dashboard)` route group
-- The layout already includes authentication checks
-
-**Client-side Protection:**
-
-```tsx
-import { ProtectedClientRoute } from "@/components/auth/ProtectedClientRoute";
-
-export default function ProtectedPage() {
-  return (
-    <ProtectedClientRoute>
-      <YourClientComponent />
-    </ProtectedClientRoute>
-  );
-}
+```sh
+pnpm -F @refref/webapp dev         # http://localhost:3000
+pnpm -F @refref/webapp type:check
+pnpm -F @refref/webapp lint
+pnpm -F @refref/webapp test:run
+pnpm -F @refref/webapp build       # static files in dist/, src/routeTree.gen.ts, and the bundle size budget
 ```
 
-**Client-side Public Route:**
+The pages need a running core and auth app. `build` writes static files to `dist/`. Serve them from any static host that answers each path without a file with `index.html`, so that each route of the router loads.
 
-```tsx
-import { PublicClientRoute } from "@/components/auth/PublicClientRoute";
+## Configuration
 
-export default function PublicPage() {
-  return (
-    <PublicClientRoute>
-      <YourPublicComponent />
-    </PublicClientRoute>
-  );
-}
-```
+Vite builds these `VITE_*` variables into the bundle. An empty value counts as unset. [`src/lib/env.ts`](src/lib/env.ts) reads them, and `vite.config.ts` stops the build or the dev server when a value is not valid: a URL must be an HTTP(S) origin with no path or trailing slash, and a flag must be `true` or `false`. Start from [`.env.example`](.env.example).
 
-**Using the Auth Guard Hook:**
+| Variable                    | Use                                                                         | Default                 |
+| --------------------------- | --------------------------------------------------------------------------- | ----------------------- |
+| `VITE_CORE_URL`             | Core: Better Auth and the Console API                                       | `http://localhost:3004` |
+| `VITE_AUTH_APP_URL`         | The auth app: the sign-in page and the sign-out page                        | `http://localhost:3006` |
+| `VITE_API_URL`              | The product API, in the install snippets of a Program                       | `http://localhost:3001` |
+| `VITE_REFER_URL`            | The referral redirect service, the host of share links                      | `http://localhost:3002` |
+| `VITE_ASSETS_URL`           | The Assets service, the host of the browser bundles                         | `http://localhost:3005` |
+| `VITE_ENABLE_PASSWORD_AUTH` | Whether core offers a password; the Security page then changes the password | `true`                  |
 
-```tsx
-import { useAuthGuard } from "@/hooks/useAuthGuard";
+Core must list the origin of the Console in its trusted origins.
 
-export default function YourComponent() {
-  // Redirect if not authenticated
-  const { session, isLoading } = useAuthGuard();
+## Routes
 
-  // Or redirect if authenticated
-  // const { session, isLoading } = useAuthGuard({ redirectIfAuthenticated: true });
+The routes are files in [`src/routes`](src/routes). The TanStack Router Vite plugin generates [`src/routeTree.gen.ts`](src/routeTree.gen.ts) from them at each build and dev start, and puts each route component in its own chunk. The file is checked in, so that `type:check` and the tests run without a build. Do not edit it.
 
-  if (isLoading) return <div>Loading...</div>;
+The URL names the Workspace and the Project by ID, so every request of a page acts in the Workspace that the page shows.
 
-  return <div>Protected Content for {session?.user?.email}</div>;
-}
-```
+| Path                                                             | Page                                                                                               |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `/`                                                              | Opens the last-used Workspace                                                                      |
+| `/<workspaceId>`                                                 | Opens the Home of the default Project, or the Projects page when the Workspace has no Project      |
+| `/<workspaceId>/projects`                                        | The Projects of the Workspace. An owner or admin creates a Project (the Live Project and Sandbox). |
+| `/<workspaceId>/<projectId>/home`                                | Setup steps, period totals, the funnel, top referrers, and activity                                |
+| `/<workspaceId>/<projectId>/analytics`                           | Totals with the previous period, the chart by metric, and the breakdowns                           |
+| `/<workspaceId>/<projectId>/participants`, `…/participants/<id>` | The Customers list and a customer profile                                                          |
+| `/<workspaceId>/<projectId>/referrers/<id>`                      | The Program actions of one customer: enrollments, share codes, and vanity links                    |
+| `/<workspaceId>/<projectId>/referrals`                           | The referrals with their journey; an owner or admin records or voids a referral                    |
+| `/<workspaceId>/<projectId>/rewards`                             | The Rewards with their calculation, delivery, and void                                             |
+| `/<workspaceId>/<projectId>/programs`, `…/programs/new`          | The Programs, and the template gallery with the guided setup of a new Program                      |
+| `/<workspaceId>/<projectId>/programs/<id>`                       | One Program: overview, rules, Widget (referral Programs), tracking, and settings                   |
+| `/<workspaceId>/<projectId>/developers`                          | The event log, Workspace API keys, the Project client secret, and webhooks                         |
+| `/<workspaceId>/<projectId>/settings/…`                          | Project settings: general (with the brand and the referral events), secrets, and custom units      |
+| `/<workspaceId>/settings/…`                                      | Workspace settings: general, members and invitations, and API keys                                 |
+| `/settings/account/…`                                            | Account settings: profile, security, and appearance                                                |
 
-## Refcode Concept
+## Structure
 
-### Global vs Local Codes
+- [`src/lib/console-client.ts`](src/lib/console-client.ts) is the typed client of the Console API. It encodes each request and parses each response with the contract of the operation in `@refref/api-contracts/apps/v1`. A refusal becomes a `ConsoleError`.
+- [`src/lib/console.ts`](src/lib/console.ts) has the TanStack Query hooks of the Console operations. A query key holds the Workspace and the Project, so the data of one never shows on the page of another.
+- [`src/lib/active-workspace.ts`](src/lib/active-workspace.ts) is the Workspace bootstrap that runs before each signed-in page.
+- [`src/components`](src/components) has the page components; shared components and the design tokens are in `@refref/ui`.
 
-RefRef now supports two types of referral codes:
+A Program delivers each kind of reward through the product of the operator (`operator`: RefRef sends a webhook, and the product confirms the grant) or by hand (`manual`: the operator pays or grants the reward, then records it on the Rewards page).
 
-#### 1. Global Codes
+## Bundle size budget
 
-- **Format**: 7 characters (numbers + lowercase letters: `23456789abcdefghjkmnpqrstuvwxyz`)
-- **Example**: `abc1234`
-- **URL Pattern**: `REFERRAL_HOST_URL/:code`
-  - Example: `https://refer.refref.app/abc1234`
-- **Uniqueness**: Globally unique across the entire RefRef system
-- **Generation**: Auto-generated with profanity filtering
-- **Use Case**: Default referral codes for all participants
+`vite.config.ts` fails the build when the first load of a page is larger than 350 kB gzip, or when a chunk outside the entry is larger than 100 kB gzip. Pages load heavy sections, such as the Widget designer and the data grids, in their own chunks.
 
-#### 2. Local Codes
+## Tests
 
-- **Format**: User-specified vanity strings (3-50 characters, alphanumeric + hyphens)
-- **Example**: `john-doe`, `ceo`, `founder`
-- **URL Pattern**: `REFERRAL_HOST_URL/:product_slug/:code`
-  - Example: `https://refer.refref.app/acme/john-doe`
-- **Uniqueness**: Unique within a specific product
-- **Generation**: User-provided (validated for length, characters, and profanity)
-- **Use Case**: Custom vanity URLs for branding and memorability
-
-### Key Characteristics
-
-Both code types share these properties:
-
-- **Case-insensitive**: Stored and compared in lowercase
-- **Program Association**: Every refcode belongs to a specific program and participant
-- **Product Association**: Every refcode is associated with a product
-- **Profanity Filtered**: All codes are checked against a profanity filter
-- **Attribution-ready**: Can be used in cookies, URL params, and form fields as `refcode`
-- **Multiple Codes**: A participant can have multiple refcodes for a program (e.g., both global and local codes)
-  - When fetching for display/widget, always use the **most recent** one (ORDER BY created_at DESC)
-
----
+`test:run` runs the unit tests of `src/lib` and the page tests (`src/*.test.tsx`, `src/components/**/*.test.tsx`), which render the router in jsdom against a stub of `fetch` that answers the Console API and Better Auth routes.

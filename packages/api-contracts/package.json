@@ -1,0 +1,48 @@
+{
+  "name": "@refref/api-contracts",
+  "version": "0.0.1",
+  "private": true,
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js"
+    },
+    "./apps/v1": {
+      "types": "./dist/apps/v1.d.ts",
+      "import": "./dist/apps/v1.mjs",
+      "require": "./dist/apps/v1.js"
+    },
+    "./v1": {
+      "types": "./dist/v1.d.ts",
+      "import": "./dist/v1.mjs",
+      "require": "./dist/v1.js"
+    }
+  },
+  "files": [
+    "dist/**"
+  ],
+  "scripts": {
+    "build": "bunchee",
+    "dev": "bunchee --watch",
+    "lint": "eslint .",
+    "clean": "rm -rf .turbo && rm -rf node_modules && rm -rf dist",
+    "type:check": "tsc --noEmit",
+    "test:run": "vitest run --maxWorkers=25%"
+  },
+  "devDependencies": {
+    "@refref/eslint-config": "workspace:*",
+    "@refref/typescript-config": "workspace:*",
+    "bunchee": "^7.0.0",
+    "@typescript/native": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "^4.1.11"
+  },
+  "dependencies": {
+    "@refref/types": "workspace:*",
+    "zod": "^4.5.1"
+  }
+}

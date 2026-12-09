@@ -66,21 +66,50 @@ describe("OpenAPI Endpoint", () => {
       expect(body).toContain("operationId: getRootHealth");
 
       // Check for response codes
-      expect(body).toContain("'200':");
-      expect(body).toContain("'503':");
+      expect(body).toMatch(/['"]200['"]:/);
+      expect(body).toMatch(/['"]503['"]:/);
 
       // Check for tags
       expect(body).toContain("tags:");
       expect(body).toContain("- Health");
     });
 
-    it("should respond quickly", async () => {
-      const startTime = Date.now();
+    it("documents canonical capture, participants, and Widget authentication", async () => {
       const response = await apiContext.get("/openapi");
-      const endTime = Date.now();
-
-      expect(response.ok()).toBe(true);
-      expect(endTime - startTime).toBeLessThan(100); // Should respond within 100ms
+      const body = await response.text();
+      for (const path of [
+        "/v1/enrollments:",
+        "/v1/capture:",
+        "/v1/identify:",
+        "/v1/track/events:",
+        "/v1/benefit-rules:",
+        "/v1/reward-rules:",
+        "/v1/purchase-adjustments:",
+      ])
+        expect(body).toContain(path);
+      expect(body).toContain("refref-widget+jwt");
+      expect(body).toContain("widget:read");
+      // The Widget JWT names the participant by its external ID and kind.
+      expect(body).toContain("sub the external ID of the participant");
+      expect(body).toContain("participantKind");
+      // It names the Program, which gives the Project.
+      expect(body).toContain("programId the referral Program of the Widget");
+      // A trusted call names the participant; there is no registration.
+      for (const retired of [
+        "/v1/identities/",
+        "/v1/referrers:",
+        "/v1/track/signup:",
+        "/v1/track/purchase:",
+        // Facts carry no browser evidence.
+        "/v1/attribution/contexts",
+        "/v1/evidence/binding:",
+        "attributionEvidence",
+        "externalCustomerId",
+        "actorExternalUserId",
+        "canonical Referrer ID",
+      ])
+        expect(body).not.toContain(retired);
+      expect(body).not.toContain('"verifier"');
     });
   });
 });

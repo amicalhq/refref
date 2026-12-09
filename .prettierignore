@@ -1,0 +1,5 @@
+# Generated output
+apps/assets/public/
+**/routeTree.gen.ts
+packages/coredb/drizzle/meta/
+pnpm-lock.yaml

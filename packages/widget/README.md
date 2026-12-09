@@ -1,235 +1,107 @@
-# RefRef Widget
+# Referral Widget
 
-A customizable referral widget that can be easily embedded into any website.
-
-## Installation
-
-Add the following script tag to your HTML:
-
-```html
-<script src="https://assets.refref.io/widget.js"></script>
-```
-
-## Usage
-
-### Basic Usage
-
-The widget can be triggered in multiple ways:
-
-1. Using a data attribute:
-
-```html
-<button data-refref-trigger>Refer a Friend</button>
-```
-
-2. Programmatically using the RefRef object:
-
-```javascript
-// Open the widget
-window.RefRef.open();
-
-// Close the widget
-window.RefRef.close();
-
-// Toggle the widget
-window.RefRef.toggle();
-```
-
-### Configuration
-
-> **Note:** In production, widget configuration is typically managed through your RefRef dashboard and loaded automatically via the `init()` method. The `setConfig()` method is primarily intended for **development and demo purposes** to override or test configuration locally.
-
-You can customize the widget's appearance and behavior locally using `setConfig()`. The widget uses shadcn-style CSS variables for theming:
-
-```javascript
-window.RefRef.setConfig({
-  // Widget button settings
-  position: "bottom-right", // 'bottom-left', 'top-right', 'top-left'
-  triggerText: "Refer & Earn",
-  icon: "gift", // 'gift', 'heart', 'star', 'zap'
-
-  // Modal content
-  title: "Invite your friends",
-  subtitle: "Share your referral link and earn rewards when your friends join!",
-  logoUrl: "",
-
-  // Theme customization using CSS variables (shadcn-style)
-  cssVariables: {
-    "--primary": "oklch(0.646 0.222 41.116)", // Primary color
-    "--primary-foreground": "oklch(0.985 0 0)", // Text on primary
-    "--secondary": "oklch(0.97 0 0)", // Secondary color
-    "--secondary-foreground": "oklch(0.205 0 0)", // Text on secondary
-    "--background": "oklch(1 0 0)", // Background color
-    "--foreground": "oklch(0.145 0 0)", // Text color
-    "--muted": "oklch(0.97 0 0)", // Muted background
-    "--muted-foreground": "oklch(0.556 0 0)", // Muted text
-    "--accent": "oklch(0.97 0 0)", // Accent color
-    "--accent-foreground": "oklch(0.205 0 0)", // Text on accent
-    "--border": "oklch(0.922 0 0)", // Border color
-    "--radius": "0.625rem", // Border radius
-  },
-
-  // Sharing settings
-  shareMessage: "Join me on {productName} and get a reward!",
-  enabledPlatforms: {
-    facebook: true,
-    twitter: true,
-    linkedin: true,
-    whatsapp: true,
-    email: true,
-    instagram: false,
-    telegram: false,
-  },
-
-  // User data
-  referralLink: "https://your-domain.com/ref/[CODE]",
-  productName: "Your Product Name",
-});
-```
-
-**Theming:** The widget uses CSS variables following the shadcn/ui design system. You can override any CSS variable to customize colors, spacing, and other design tokens. The widget automatically supports dark mode by detecting the `dark` class on the parent page's `<html>` or `<body>` element.
-
-**Important:** When you call `init()`, the widget will fetch the configuration from your backend, which will override any settings made via `setConfig()`. To persist configuration changes, update them in your RefRef dashboard rather than using `setConfig()`.
-
-### Advanced: Pre-initialization Command Queue
-
-You can queue commands before the widget script loads. This is useful for setting config or initializing with user data as soon as possible. The `init` call is used to associate the widget with a specific product and user, and optionally a token for authentication. This enables personalized referral links and campaign tracking.
+`@refref/widget` is the embeddable Referral Widget. It shows one participant its referral link or code, the share buttons, and its referrals and Rewards. The participant is the one that the Widget JWT names, in its open enrollment in the referral Program that the JWT names. Widget init enrolls a participant that was never enrolled in the Program, with its code; it creates no referrals and emits no Events.
 
 ```html
 <script>
   window.RefRef = window.RefRef || [];
   window.RefRef.push([
-    "setConfig",
-    {
-      cssVariables: {
-        "--primary": "oklch(0.577 0.245 27.325)", // Custom primary color
-      },
-    },
-  ]);
-  window.RefRef.push([
     "init",
     {
-      productId: "my-product",
-      externalId: "user123", // Optional: identifier of the user in your system
-      token: "your-jwt-token", // Optional: JWT token for authentication
+      // Names the Program and the participant; the page names neither.
+      token: "backend-issued-widget-jwt",
+      // Optional: gets a new token from your backend when one expires.
+      getToken: () =>
+        fetch("/refref/widget-token")
+          .then((response) => response.json())
+          .then((body) => body.token),
+      apiUrl: "http://localhost:3001",
     },
   ]);
 </script>
-<script async src="https://assets.refref.ai/widget.v1.js"></script>
+<script src="http://localhost:3005/widget.js" defer></script>
 ```
 
-### Checking Widget State
+`window.RefRef` accepts each command (`init`, `open`, `close`, `toggle`, `setConfig`, `getConfig`) as a `push` array or as a direct call. The script queues commands until it is ready. `window.RefRef.isOpen` gives the open state. A failed `init` is logged to the console; a direct `init` call on the ready script also returns the rejected promise.
 
-```javascript
-// Check if the widget is open
-const isOpen = window.RefRef.isOpen;
+## The Widget JWT
 
-// Get current configuration
-const config = window.RefRef.getConfig();
-```
+The trusted Project backend signs the JWT with the Project client secret and decides who may see the code of a participant. Never expose the secret in browser code. The JWT is HS256 with:
 
-### API Reference
+| Claim             | Value                                                    |
+| ----------------- | -------------------------------------------------------- |
+| `typ` (header)    | `refref-widget+jwt`                                      |
+| `aud`             | `refref-widget`                                          |
+| `programId`       | The referral Program of the Widget                       |
+| `sub`             | The external ID of the participant                       |
+| `participantKind` | `individual` or `group`                                  |
+| `scope`           | `widget:read`                                            |
+| `email`           | Optional: the contact email of the participant           |
+| `iat`, `exp`      | The issue time, and an expiry no more than 3 hours later |
 
-- `window.RefRef.open()`: Open the widget.
-- `window.RefRef.close()`: Close the widget.
-- `window.RefRef.toggle()`: Toggle the widget open/closed.
-- `window.RefRef.setConfig(config)`: Update the widget configuration locally (primarily for development/demo purposes). Configuration from `init()` will override these settings.
-- `window.RefRef.getConfig()`: Get the current widget configuration.
-- `window.RefRef.isOpen`: Boolean indicating if the widget is open.
-- `window.RefRef.init({ productId?, externalId?, token? })`: (Optional) Programmatically initialize the widget with user/product info.
-  Makes api call to load the config data. Either `productId` or `token` must be provided. If `token` is provided, `productId` can be omitted (it will be extracted from the token).
+The JWT names no Project: the Program gives the Project and its signing secret. When the API refuses an expired token (401), the Widget calls `getToken`, keeps the new token, and sends the request once more.
 
-#### `init` Method Details
+`POST /v1/widget/init` has no body. It resolves the participant `(participantKind, sub)` in the Project of the Program, or creates it, and enrolls it when it was never enrolled and the Program is active. For an enrolled participant it returns the Program's `widgetConfig` with the participant's link, the Project's `brand`, the Program's `offer`, and `showBranding`. For a Program without a landing page, the link is null and the Widget shows the code, with "Copy code" and the share targets that can carry text. A participant whose enrollment ended gets `status=not_enrolled`; when it was enrolled in the Program before, init gives its `history`, and the Widget shows only its Rewards tab.
 
-The `init` method is used to associate the widget instance with a specific product and user. This enables personalized referral links, campaign tracking, and secure widget initialization. It is especially useful if you want to dynamically set the user context after page load or in a single-page app.
+## Embed modes
 
-**Parameters:**
+| Mode           | How the page uses it                                                                         | Container                                                                               |
+| -------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Floating       | The script only; `widgetConfig.launcher.style` is `pill`, `icon`, or `tab`                   | A popover at the launcher                                                               |
+| Custom trigger | Any element with a `data-refref-open` attribute, or `RefRef.open()`; `launcher.style` `none` | A popover at that element; `RefRef.open()` without a launcher opens a centered dialog   |
+| Inline         | `init({ mount: "#refer" })`, with a selector or an element                                   | A card in the page flow, without a launcher; `data-refref-open` and `open()` do nothing |
 
-- `productId` (string, required if no token, optional if token provided): The unique identifier for your referral campaign or product. If a `token` is provided, the `productId` in the request must match the `productId` in the JWT token (used as a validation check). If only a `token` is provided, the `productId` can be omitted and will be extracted from the token.
-- `externalId` (string, optional): The unique identifier for the current user in your system. This should match the user identifier you use in your application.
-- `token` (string, optional): A JWT authentication token for secure access. The token must include a `sub` field containing the user's external ID and a `productId` field.
+Below 640px the popover and the dialog are a bottom sheet. Focus moves into the panel when it opens; Escape and the close button return it to the element that opened it.
 
-**Authentication Requirements:**
+## Configuration
 
-Either `externalId` or `token` must be provided:
+`widgetConfig` (`widgetConfigSchema` of `@refref/types`) has the `theme` (preset, brand color, light or dark mode, radius, font, density, and color overrides), the `launcher` (style, position, offsets, size, phone behavior, icon, text), the `share` platforms and icon style, the texts (`title`, `subtitle`, `shareMessage`), `showBadge`, and the "How it works" notes (`helpText`, `termsUrl`). `resolveWidgetTheme` of `@refref/ui/lib/widget-theme` turns the theme into the CSS tokens.
 
-- If `token` is provided: The system will extract the `sub` field from the JWT token and use it as the `externalId`. The token is verified against your product's secret key. If `productId` is also provided, it must match the `productId` in the token (used as a security validation).
-- If `externalId` is provided without `token`: The widget will initialize without authentication (useful for demo/preview modes). In this case, `productId` is required.
-- If both are provided: The `token` takes precedence, and the `externalId` from the token (`sub` field) will be used.
+`setConfig` merges a patch one level deep, for example `setConfig({ launcher: { text: "Give $20" } })`, and the Widget shows it at once. "Powered by RefRef" shows unless `showBranding` of init is false; a host page cannot hide it.
 
-**JWT Token Structure:**
+Referral capture belongs to the [landing script](../attribution-script/README.md). Widget init never reads referral cookies or URL attribution data.
 
-The JWT token should follow this structure:
+## Rewards tab
 
-```json
-{
-  "sub": "user-external-id-123", // Required: User identifier in your system
-  "email": "user@example.com", // Optional: User email
-  "name": "John Doe", // Optional: User name
-  "productId": "your-product-id" // Required: Must match the productId parameter
-}
-```
+The panel has a Share tab and a Rewards tab. The Program's `offer` gives the default headline, the launcher text, and the steps of "How it works" (`offerHeadline`, `offerTriggerText`, and `offerSteps` of `@refref/ui/lib/offer`); the operator's texts win.
 
-The token is verified using your product's client secret, which is securely stored in the RefRef backend. The `sub` field in the token is used as the `externalId` to identify and create/update the participant record.
+- Init loads the first page of `GET /v1/widget/referrals` and `GET /v1/widget/rewards` with the same fresh token. The tab shows an earnings card (the total earned and the friends who joined), then one list: a row for each friend and its Reward, the participant's own welcome Rewards, and "Show more". It reloads the first pages when it opens and they are older than 60 seconds. No Reward data goes to `localStorage`.
+- A read that the API refuses with 401 after `getToken` shows "Your session ended", and the lists that loaded stay. Another failure offers a retry.
+- The new-Reward dot: init sends `latestRewardAt`, and the Widget keeps the newest Reward that the participant saw in `localStorage` (`refref:rewards-seen:<projectId>:<participantId>`). The dot shows on the launcher and on the Rewards tab until the participant opens the tab.
 
-**Usage Examples:**
+The presentation is `ReferralWidgetRewards` of `@refref/ui`; [`src/lib/rewards.ts`](src/lib/rewards.ts) has the API calls and the dot.
 
-```javascript
-// With JWT token only (productId extracted from token)
-window.RefRef.init({
-  token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-});
+## In a mobile app
 
-// With JWT token and productId (productId validated against token)
-window.RefRef.init({
-  productId: "my-product-id", // Must match productId in token
-  token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-});
+The Assets server hosts one Widget page for app WebViews at `/app/widget`, for example `http://localhost:3005/app/widget`. It shows the Widget inline at full height, with no launcher. The page source is `src/app/`, and `vite.app.config.ts` builds it into `dist/page`.
 
-// With externalId only (for demo/preview, no authentication)
-window.RefRef.init({
-  productId: "my-product-id", // Required when no token
-  externalId: "user-123",
-});
+1. **The token.** The app gets a Widget JWT from its backend and opens `/app/widget#token=<jwt>`. The page reads the token from the fragment and removes the fragment from the address. When the URL has no token, and after a 401, the page asks the app for a token through the bridge.
+2. **The navigation rule.** Every link that leaves the Widget navigates the page itself. The app opens every URL outside the page's origin outside the WebView, in the system browser or the target app.
+3. **The bridge** (optional) gives the Android share sheet and new tokens. The page sends each message as a JSON string through the first channel that exists: `window.ReactNativeWebView.postMessage`, `window.webkit.messageHandlers.refref.postMessage`, or `window.RefRefNative.postMessage`.
 
-// Both externalId and token provided (token takes precedence)
-window.RefRef.init({
-  productId: "my-product-id", // Must match productId in token
-  externalId: "user-123", // Ignored if token is present
-  token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-});
-```
+| Message                                        | When                                                                     | What the app does                                                                    |
+| ---------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| `{"type":"refref:share","text":"…","url":"…"}` | A press on the share-sheet button in a WebView without `navigator.share` | Opens its share sheet. `url` is absent when the Program shares a code.               |
+| `{"type":"refref:token"}`                      | The URL has no token, or the API refused the token (401)                 | Gets a new Widget JWT from its backend and calls `window.RefRefApp.setToken(token)`. |
 
-**What it does:**
+The page waits 10 seconds for a token. The app must answer only messages of the Widget page in the main frame, and must not log WebView URLs, because the fragment holds the token until the page removes it.
 
-- Makes a POST request to `/v1/widget/init` endpoint to initialize the referral context.
-- If a token is provided, it verifies the JWT and extracts user information (`sub`, `email`, `name`) from the token.
-- Creates or updates a participant record using the `externalId` (from token `sub` field or provided `externalId`).
-- Retrieves the active referral program configuration and generates/retrieves the user's referral code.
-- Stores the referral link and user context in the widget state.
-- Enables personalized sharing and tracking for the participant.
-- If called before the widget script loads (via the command queue), initialization will occur as soon as the widget is ready.
+## Styles in the shadow root
 
-## Development
+The Widget renders in a shadow root. Its host resets the inherited properties (`all: initial`) except the font. A browser does not register the `@property` rules of Tailwind 4 in a shadow root, so [`withPropertyDefaults`](src/widget/property-defaults.ts) gives each element their defaults when the Widget mounts.
 
-1. Install dependencies:
+## Demo mode
+
+`init({ token, demo: true })` makes no network call. The Widget shows a demo sharing link, an example offer, and example referrals and Rewards. The playground (`pnpm -F @refref/widget dev`) has a picker for each state of the Rewards tab.
+
+## Checks
 
 ```bash
-pnpm install
+pnpm -F @refref/widget type:check
+pnpm -F @refref/widget lint
+pnpm -F @refref/widget test:run
+pnpm -F @refref/widget build          # development build
+pnpm -F @refref/widget build:release  # production build
 ```
 
-2. Start development server:
-
-```bash
-pnpm run dev
-```
-
-3. Build for production:
-
-```bash
-pnpm run build
-```
-
-## Browser Support
-
-The widget supports all modern browsers (Chrome, Firefox, Safari, Edge) and uses Shadow DOM for style isolation.
+`build` runs the library build (`vite.config.ts`) and then the app page build (`vite.app.config.ts`). The production build fails when the UMD bundle is larger than its gzip budget in `vite.config.ts`. Build `@refref/assets` to copy the bundles and the app page to the Assets server.

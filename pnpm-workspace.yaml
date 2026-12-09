@@ -1,4 +1,25 @@
 packages:
   - "apps/*"
-  - "!apps/www"
   - "packages/*"
+
+catalog:
+  "@typescript/native": npm:typescript@^7.0.2
+  typescript: npm:@typescript/typescript6@^6.0.2
+
+allowBuilds:
+  "@prisma/client": false
+  "@prisma/engines": false
+  "@swc/core": true
+  better-sqlite3: false
+  esbuild: true
+  prisma: false
+  sharp: true
+
+overrides:
+  "@esbuild-kit/core-utils>esbuild": "0.25.12"
+  better-call: "1.4.4"
+  happy-dom: "20.8.9"
+
+publicHoistPattern:
+  - "*better-auth*"
+  - "*@better-auth*"

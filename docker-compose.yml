@@ -1,47 +1,204 @@
+# A local RefRef: PostgreSQL, the services, and a demo store.
+#
+#   docker compose up --build
+#
+# Then open the demo store at http://localhost:3003 and the Console at
+# http://localhost:3000 (README.md, "Quick start"). Every value below is a
+# default for a local run. The services listen on the ports that the browser
+# apps were built with, so only the host port of PostgreSQL can change:
+#
+#   POSTGRES_PORT=5434 docker compose up --build
+
+name: refref
+
+x-workspace: &workspace
+  image: refref-workspace:local
+  init: true
+  restart: unless-stopped
+
+x-web: &web
+  image: refref-web:local
+  restart: unless-stopped
+
+x-database-url: &database-url postgres://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/refref
+
+# The environment of core, the API, and the demo setup. The servers listen on
+# 0.0.0.0 by default.
+x-server-environment: &server-environment
+  DATABASE_URL: *database-url
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  # The origins that a browser uses.
+  CORE_URL: http://localhost:3004
+  APP_URL: http://localhost:3000
+  AUTH_APP_URL: http://localhost:3006
+  REFERRAL_HOST_URL: http://localhost:3002
+  # CHANGE THIS for anything other than a local run: it signs the sessions.
+  # Generate one with: openssl rand -base64 32
+  BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-change-me-local-development-secret}
+  # Lets a webhook endpoint use http and a private address, such as the
+  # demo store at http://acme:3003/refref/webhook. For a local run only.
+  WEBHOOK_ALLOW_PRIVATE_TARGETS: "true"
+
+# The demo credentials: the demo setup stores them and the demo store uses
+# them. CHANGE THESE for anything other than a local run (each one has at
+# least 32 characters).
+x-demo-api-key: &demo-api-key ${REFREF_DEMO_API_KEY:-refref-demo-api-key-for-local-use-only}
+x-demo-client-secret: &demo-client-secret ${REFREF_DEMO_CLIENT_SECRET:-refref-demo-client-secret-for-local-use-only}
+
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: refref-db
+    restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      # CHANGE THIS for anything other than a local run.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: refref
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 5s
+      test: ["CMD-SHELL", "pg_isready -U postgres -d refref"]
+      interval: 2s
       timeout: 5s
-      retries: 5
+      retries: 30
 
-  webapp:
+  # One-shot: applies the migrations of packages/coredb (0000_baseline and
+  # 0001_guards). This service builds the image that the other workspace
+  # services run.
+  migrate:
+    <<: *workspace
     build:
       context: .
-      dockerfile: Dockerfile
-    container_name: refref-webapp
-    ports:
-      - "3000:3000"
+      target: workspace
+    restart: "no"
+    command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/refref
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-your-secret-key-change-in-production}
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
-      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
-      RESEND_API_KEY: ${RESEND_API_KEY:-}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      DATABASE_URL: *database-url
     depends_on:
       postgres:
         condition: service_healthy
-    command: >
-      sh -c "
-        cd /app &&
-        pnpm -F @refref/coredb db:push &&
-        pnpm -F @refref/coredb db:seed &&
-        cd /app/apps/webapp &&
-        pnpm start
-      "
+
+  # One-shot: the demo user, and the ACME Project with its referral Program,
+  # API key, and client secret (apps/core/scripts/demo-setup.ts).
+  demo-setup:
+    <<: *workspace
+    restart: "no"
+    command: ["pnpm", "demo:setup"]
+    environment:
+      <<: *server-environment
+      # The Console account of the demo. CHANGE THE PASSWORD for anything
+      # other than a local run.
+      REFREF_DEMO_EMAIL: ${REFREF_DEMO_EMAIL:-demo@example.com}
+      REFREF_DEMO_PASSWORD: ${REFREF_DEMO_PASSWORD:-refref-demo-password}
+      REFREF_SEED_API_KEY: *demo-api-key
+      REFREF_SEED_CLIENT_SECRET: *demo-client-secret
+      REFREF_SEED_LANDING_URL: http://localhost:3003/signup
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Better Auth, the Console API, and the referral worker.
+  core:
+    <<: *workspace
+    working_dir: /repo/apps/core
+    command: ["node", "dist/index.js"]
+    environment:
+      <<: *server-environment
+      PORT: 3004
+      REFERRAL_WORKER_ENABLED: "true"
+    ports:
+      - "3004:3004"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # The product API (`/v1`).
+  api:
+    <<: *workspace
+    working_dir: /repo/apps/api
+    command: ["node", "dist/index.js"]
+    environment:
+      <<: *server-environment
+      PORT: 3001
+    ports:
+      - "3001:3001"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # The redirect service of share links.
+  refer:
+    <<: *workspace
+    working_dir: /repo/apps/refer
+    command: ["node", "dist/index.js"]
+    environment:
+      DATABASE_URL: *database-url
+      PORT: 3002
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "3002:3002"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # The browser bundles: the landing script and the Referral Widget.
+  assets:
+    <<: *workspace
+    working_dir: /repo/apps/assets
+    command: ["node", "src/server.ts"]
+    environment:
+      PORT: 3005
+    ports:
+      - "3005:3005"
+
+  # The demo store.
+  acme:
+    <<: *workspace
+    working_dir: /repo/apps/acme
+    command: ["pnpm", "exec", "next", "start", "--port", "3003"]
+    environment:
+      HOSTNAME: 0.0.0.0
+      REFREF_PROJECT_ID: prj_refref_demo
+      REFREF_PROGRAM_ID: prg_refref_demo
+      REFREF_API_KEY: *demo-api-key
+      REFREF_CLIENT_SECRET: *demo-client-secret
+      # Server calls go over the compose network; the browser uses localhost.
+      REFREF_API_URL: http://api:3001
+    ports:
+      - "3003:3003"
+    depends_on:
+      demo-setup:
+        condition: service_completed_successfully
+      api:
+        condition: service_started
+
+  # The Console: static files with an index fallback.
+  console:
+    <<: *web
+    build:
+      context: .
+      target: web
+    environment:
+      APP: console
+      PORT: 3000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - core
+
+  # The auth app: sign-in, sign-up, and the pages of email links.
+  auth:
+    <<: *web
+    environment:
+      APP: auth
+      PORT: 3006
+    ports:
+      - "3006:3006"
+    depends_on:
+      - core
+      - console
 
 volumes:
-  postgres_data:
+  postgres-data:

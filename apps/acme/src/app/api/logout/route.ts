@@ -17,7 +17,8 @@ export async function POST(request: NextRequest) {
     // Clear session cookie
     response.cookies.set("session", "", {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
+      // Secure only on HTTPS: the demo also runs on http://localhost.
+      secure: request.nextUrl.protocol === "https:",
       sameSite: "lax",
       maxAge: 0,
       path: "/",

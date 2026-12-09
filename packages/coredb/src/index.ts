@@ -7,12 +7,13 @@ import * as schema from "./schema.js";
  * update.
  */
 const globalForDb = globalThis as unknown as {
-  connections: Map<string, postgres.Sql>;
+  connections?: Map<string, postgres.Sql>;
 };
 
-if (!globalForDb.connections) {
-  globalForDb.connections = new Map();
-}
+const connections = (globalForDb.connections ??= new Map<
+  string,
+  postgres.Sql
+>());
 
 /**
  * Creates a database connection with the provided URL
@@ -26,12 +27,12 @@ export function createDb(databaseUrl: string) {
 
   if (isDev) {
     // In development, cache connections by URL
-    const cachedConn = globalForDb.connections.get(databaseUrl);
+    const cachedConn = connections.get(databaseUrl);
     if (cachedConn) {
       conn = cachedConn;
     } else {
       conn = postgres(databaseUrl);
-      globalForDb.connections.set(databaseUrl, conn);
+      connections.set(databaseUrl, conn);
     }
   } else {
     // In production, create new connection
@@ -46,5 +47,8 @@ export type DBType = ReturnType<typeof createDb>;
 // Export schema for direct imports
 export * as schema from "./schema.js";
 
-// Export organization-level service account utilities
-export * from "./lib/organization-service-account.js";
+export {
+  consumeRequestLimit,
+  pruneRequestLimits,
+  type RequestLimitCount,
+} from "./request-limit.js";

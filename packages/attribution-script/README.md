@@ -1,620 +1,66 @@
-# RefRef Attribution Script
+# Attribution landing script
 
-A lightweight, flexible attribution script for tracking referral codes in web applications. The attribution script captures referral codes from URL parameters, stores them in cookies, and automatically injects them into forms for seamless referral tracking.
-
-## Features
-
-- **Automatic referral code tracking** - Captures `refcode` from URL parameters (`?refcode=ABC123`)
-- **Persistent cookie storage** - Stores referral codes in cookies for 90-day tracking
-- **Smart form attachment** - Only attaches to forms when a referral code exists (no empty fields)
-- **Dynamic form detection** - MutationObserver automatically detects forms added after page load (SPAs, modals)
-- **Flexible auto-attach modes** - Choose between "data-refref" (default), "all", or "false"
-- **Simple script tag configuration** - All configuration via HTML attributes (no JavaScript required)
-- **MDN-compliant cookie options** - Supports all standard Set-Cookie attributes
-- **Auto-detect HTTPS** - Automatically adds Secure attribute on HTTPS sites
-- **TypeScript support** - Fully typed with exported types
-- **Framework agnostic** - Works with React, Vue, Svelte, plain HTML, and all modern frameworks
-- **Zero configuration** - Works out of the box with sensible defaults
-
-## Installation
-
-Add the script tag to your HTML (typically in the `<head>` or before closing `</body>`):
-
-```html
-<script src="https://assets.refref.ai/attribution.v1.js"></script>
-```
-
-The script automatically initializes when the DOM is ready. No additional configuration required.
-
-## Quick Start
-
-### Default Behavior (Opt-In Mode)
-
-By default, the script only attaches to forms with the `data-refref` attribute:
-
-```html
-<script src="https://assets.refref.ai/attribution.v1.js"></script>
-
-<!-- This form WILL be tracked (has data-refref) -->
-<form data-refref action="/signup" method="POST">
-  <input type="email" name="email" required />
-  <button type="submit">Sign Up</button>
-  <!-- Hidden field automatically injected: <input type="hidden" name="refcode" value="ABC123" /> -->
-</form>
-
-<!-- This form WILL NOT be tracked (no data-refref) -->
-<form action="/search" method="GET">
-  <input type="text" name="query" />
-  <button type="submit">Search</button>
-</form>
-```
-
-When a user visits `https://yoursite.com?refcode=ABC123`:
-
-1. The code is saved to a cookie for 90 days
-2. Forms with `data-refref` get a hidden `<input type="hidden" name="refcode" value="ABC123" />`
-3. Dynamically added forms with `data-refref` are automatically detected
-
-## Auto-Attach Modes
-
-Control which forms get referral tracking using the `data-auto-attach` attribute:
-
-### Mode: "data-refref" (Default, Recommended)
-
-Only attaches to forms with the `data-refref` attribute. **This is the default and recommended mode.**
-
-```html
-<script src="https://assets.refref.ai/attribution.v1.js"></script>
-<!-- OR explicitly set: -->
-<script
-  src="https://assets.refref.ai/attribution.v1.js"
-  data-auto-attach="data-refref"
-></script>
-```
-
-```html
-<!-- Tracked ✓ -->
-<form data-refref action="/signup" method="POST">
-  <input type="email" name="email" />
-  <button>Sign Up</button>
-</form>
-
-<!-- NOT tracked (no data-refref attribute) -->
-<form action="/search" method="GET">
-  <input type="text" name="query" />
-  <button>Search</button>
-</form>
-```
-
-**Use when:**
-
-- ✅ You want explicit control over which forms include referral codes
-- ✅ You have non-referral forms (search, filters, internal forms) to exclude
-- ✅ You prefer opt-in behavior (recommended for most use cases)
-- ✅ You want to avoid cluttering every form with hidden fields
-
----
-
-### Mode: "all"
-
-Attaches to **ALL forms** on the page, regardless of `data-refref` attribute.
+The landing script exchanges a referral handoff for the browser's referral handle and keeps the handle in a first-party cookie. Add it to the pages where a referral link can land. The Project hosts nothing else for capture. The Assets app (`apps/assets`) serves the bundle.
 
 ```html
 <script
-  src="https://assets.refref.ai/attribution.v1.js"
-  data-auto-attach="all"
+  src="http://localhost:3005/scripts/attribution.js"
+  data-api-url="http://localhost:3001"
+  defer
 ></script>
 ```
 
-```html
-<!-- Both forms are tracked (no data-refref needed) -->
-<form action="/signup" method="POST">
-  <input type="email" name="email" />
-  <button>Sign Up</button>
-</form>
+- `data-api-url` is the RefRef API. Without it, the script uses the `VITE_REFREF_API_ENDPOINT` of its build.
+- `data-cookie-domain` is optional. It sets the `Domain` of the cookie. Without it, the cookie gets the registrable domain of the page (`www.example.co.uk` gives `example.co.uk`), so every subdomain, such as `app.` or `api.`, gets the handle. The script finds that domain with a short-lived test cookie, `refref_probe`. On `localhost`, the cookie is host-only.
 
-<form action="/contact" method="POST">
-  <input type="text" name="name" />
-  <button>Contact</button>
-</form>
+## Capture
+
+When the URL has `refref_handoff`, the script posts `{ handoffToken, handle? }` to `POST /v1/capture` of the API, with no credentials. `handle` is the value of the `refref_handle` cookie, if the browser has one. The response `{ handle, app? }` names the handle that now holds the click; `app` is for [mobile apps](#mobile-apps). The script writes the handle to the first-party cookie `refref_handle`: `Path=/`, `Max-Age` 90 days, `SameSite=Lax`, `Secure` on HTTPS, and the `Domain` above. The cookie is not `HttpOnly`, so the script can present it at the next click. Then the script removes only `refref_handoff` from the URL. A URL without `refref_handoff` sends no request and writes no cookie.
+
+- A refused handoff (a 4xx response other than 429), such as an expired or forged one, is removed from the URL. The cookie does not change.
+- A server error, a rate limit, or a network failure keeps the handoff in the URL. The next call to `capture()` tries it again.
+- A handoff that a single-page app puts in the URL during an exchange is exchanged before the call resolves.
+
+The Project backend reads `refref_handle` when it creates the account, and identifies the handle to the participant: with the signup (`identify: { handle }` on `POST /v1/track/events`) or with `POST /v1/identify`. Facts carry no browser data, and the browser never holds a Project key or client secret.
+
+```js
+await window.RefRefAttribution.capture();
 ```
 
-**Use when:**
+`capture()` exchanges the handoff of the current URL, if any. Calls in one document share the active exchange. The promise always resolves, also when capture fails: capture never blocks the page. A signup form can wait for it, with a time limit, so the backend sees the cookie; a later fact does not need to wait. The script calls `capture()` once when it loads.
 
-- ✅ You want to track every single form on your site
-- ✅ Your site only has referral-related forms
-- ✅ You want the simplest setup (no attributes to add)
+The exchanges of one origin run one at a time under the Web Lock `refref-attribution-capture`, so two tabs that start without a handle do not start two handles. Web Locks exist only on HTTPS or a trustworthy localhost origin; without them, capture runs without the lock.
 
-**Note:** This attaches to ALL forms including search forms, filter forms, etc. Be intentional about this choice.
+A Content Security Policy must allow the Assets host in `script-src` and the API host in `connect-src`.
 
----
+## Mobile apps
 
-### Mode: "false"
+A Project can name its app: the Google Play package, the App Store ID, and two switches, the Android redirect and the iOS interstitial, which are off by default. The response of `POST /v1/capture` then has `app`: the identifiers, the switches, the Project's brand, and `showBranding`. The script acts only after it exchanged a handoff on this page load, and only when the response has `app`:
 
-No automatic attachment. Use manual API calls only.
+- **Android phone.** The user agent has `Android`, and `navigator.userAgentData.mobile` is true; without client hints, the user agent has `Mobile`. When `androidRedirect` is on and a package exists, the script replaces the page with `https://play.google.com/store/apps/details?id=<package>&referrer=<referrer>`, where `<referrer>` is the URL-encoded `refref_handle=<handle>`. Google Play gives the referrer to the app after the install.
+- **iPhone.** The user agent has `iPhone` or `iPod`. When `iosInterstitial` is on and an App Store ID exists, the script shows an interstitial in a shadow root: the brand, "Get {name} on the App Store", the button "Open the App Store", "Continue on the website", and "Powered by RefRef" when `showBranding` is true. The button copies `<page origin>/?refref_handle=<handle>` and then opens the App Store. A failed copy still opens the App Store. "Continue on the website" and Escape close the interstitial.
+- **Other devices** get nothing. iPadOS reports a desktop browser, and an Android tablet has no `Mobile` in its user agent, so tablets are out.
 
-```html
-<script
-  src="https://assets.refref.ai/attribution.v1.js"
-  data-auto-attach="false"
-></script>
+The script tag can change this on its page:
 
-<script>
-  // Manually attach to specific forms
-  const signupForm = document.querySelector("#signup-form");
-  window.RefRefAttribution.attachTo(signupForm);
+- `data-play-package` and `data-app-store-id` replace the identifiers of the Project, for example for a test build. A value without the format of the Project setting is ignored.
+- `data-mobile="off"` turns the behavior off, for example on a page with mobile web signup.
 
-  // Or attach to all forms manually
-  window.RefRefAttribution.attachToAll(); // Respects auto-attach mode
-</script>
-```
+The redirect and the interstitial come after the exchange, and a failure leaves the page as it is. The styles of the interstitial are a constructable stylesheet, so `style-src` needs no `'unsafe-inline'`; `img-src` must allow the host of the Project's logo and icon.
 
-**Use when:**
+The app carries the handle from the store to account creation: it reads `refref_handle` from the Play Install Referrer (Android) or from the copied link (iOS), keeps the newest handle until the account exists, and its backend then identifies the handle as on the web.
 
-- ✅ You need full manual control over form attachment
-- ✅ You have custom logic for when/how to attach
-- ✅ Performance-sensitive scenarios (no MutationObserver overhead)
-- ✅ Advanced integrations with custom frameworks
+## Server-set cookie
 
-**Note:** MutationObserver is disabled in this mode. You must manually call `attachTo()` for dynamically added forms.
+Safari limits a cookie that a script writes to 7 days. A backend can keep the handle longer: in its responses, it sets the same cookie again with the value that the request carries, the same attributes, and not `HttpOnly`. The backend does not create or change the value; only RefRef creates handles. The [Better Auth plugin](../refref-better-auth/README.md) has an endpoint that does this.
 
-## Cookie Configuration
-
-Configure cookie behavior using the `data-cookie-options` attribute with a JSON string:
-
-```html
-<script
-  src="https://assets.refref.ai/attribution.v1.js"
-  data-cookie-options='{"Domain":".example.com","Max-Age":7776000,"SameSite":"Strict"}'
-></script>
-```
-
-### Default Cookie Options
-
-The script uses these defaults (no configuration needed):
-
-- **Path**: `/` (available across your entire site)
-- **Max-Age**: `7776000` (90 days in seconds)
-- **SameSite**: `Lax` (allows cross-site referrals)
-- **Secure**: Auto-detected (added automatically on HTTPS, omitted on HTTP)
-
-### Available Cookie Attributes
-
-The script accepts **any MDN-compliant Set-Cookie attribute**. Common options:
-
-| Attribute     | Type    | Example                           | Description                                                   |
-| ------------- | ------- | --------------------------------- | ------------------------------------------------------------- |
-| `Domain`      | string  | `".example.com"`                  | Cookie domain (include subdomains with leading `.`)           |
-| `Path`        | string  | `"/"`                             | Cookie path                                                   |
-| `Max-Age`     | number  | `7776000`                         | Cookie lifetime in seconds (90 days default)                  |
-| `SameSite`    | string  | `"Strict"` \| `"Lax"` \| `"None"` | Cookie same-site policy                                       |
-| `Secure`      | boolean | `true`                            | Only send over HTTPS (auto-detected by default)               |
-| `HttpOnly`    | boolean | `true`                            | Prevent JavaScript access (not recommended for this use case) |
-| `Partitioned` | boolean | `true`                            | CHIPS (Chrome privacy feature)                                |
-| `Priority`    | string  | `"High"`                          | Cookie priority                                               |
-
-**Full list of attributes:** See [MDN Set-Cookie documentation](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie)
-
-### Example Configurations
-
-**Subdomain tracking (e.g., app.example.com and www.example.com):**
-
-```html
-<script
-  src="https://assets.refref.ai/attribution.v1.js"
-  data-cookie-options='{"Domain":".example.com"}'
-></script>
-```
-
-**Strict same-site policy:**
-
-```html
-<script
-  src="https://assets.refref.ai/attribution.v1.js"
-  data-cookie-options='{"SameSite":"Strict"}'
-></script>
-```
-
-**Custom expiration (30 days):**
-
-```html
-<script
-  src="https://assets.refref.ai/attribution.v1.js"
-  data-cookie-options='{"Max-Age":2592000}'
-></script>
-```
-
-**Multiple options:**
-
-```html
-<script
-  src="https://assets.refref.ai/attribution.v1.js"
-  data-cookie-options='{"Domain":".example.com","Max-Age":2592000,"SameSite":"Strict","Secure":true}'
-></script>
-```
-
-### Auto-Detect Secure Attribute
-
-The `Secure` attribute is automatically added based on the page protocol:
-
-- **HTTPS**: `Secure` attribute is automatically added to cookies
-- **HTTP**: `Secure` attribute is NOT added (allows cookies to work on localhost)
-
-You can override this by explicitly setting `Secure` in `data-cookie-options`.
-
-### Invalid JSON Handling
-
-If the `data-cookie-options` JSON is invalid, the script:
-
-1. Logs a warning to the console
-2. Falls back to default cookie options
-3. Continues to function normally
-
-## How It Works
-
-1. **Auto-initialization**: Script initializes automatically when DOM is ready
-2. **URL parameter check**: Looks for `?refcode=ABC123` in the URL
-3. **Cookie check**: If no URL parameter, checks for existing cookie (`refref-refcode`)
-4. **Priority**: URL parameters override cookie values (refreshes the cookie)
-5. **Cookie storage**: Saves referral code to cookie if found (90-day default)
-6. **Form attachment** (only when referral code exists):
-   - **Mode "data-refref"** (default): Injects hidden fields into forms with `data-refref` attribute
-   - **Mode "all"**: Injects hidden fields into ALL forms
-   - **Mode "false"**: No automatic injection
-7. **Dynamic detection**: MutationObserver watches for new forms and auto-attaches (for "all" and "data-refref" modes)
-
-### Important: Forms Only Attach When Code Exists
-
-The script **only injects hidden fields when a referral code exists** (from URL or cookie). This prevents empty `<input type="hidden" name="refcode" value="">` fields from cluttering your forms.
-
-**Example:**
-
-```html
-<!-- User visits WITHOUT ?refcode parameter and no existing cookie -->
-<form data-refref>
-  <input type="email" name="email" />
-  <!-- NO hidden field injected -->
-</form>
-
-<!-- User visits WITH ?refcode=ABC123 -->
-<form data-refref>
-  <input type="email" name="email" />
-  <!-- Hidden field IS injected: -->
-  <input type="hidden" name="refcode" value="ABC123" />
-</form>
-```
-
-## Form Integration
-
-### Injected Hidden Fields
-
-When a referral code exists, the script injects:
-
-```html
-<input type="hidden" name="refcode" value="ABC123" />
-```
-
-- **Field name**: Always `"refcode"` (not configurable)
-- **Field value**: The referral code from URL or cookie
-- **Injection behavior**: Creates new field or updates existing field with same name
-- **Conditional**: Only injected when referral code exists
-
-### Dynamic Forms (SPAs, Modals, Lazy-Loaded Content)
-
-The MutationObserver automatically detects forms added after page load:
-
-```javascript
-// This form is added dynamically after 2 seconds
-setTimeout(() => {
-  const modalForm = document.createElement("form");
-  modalForm.setAttribute("data-refref", "");
-  modalForm.innerHTML = `
-    <input type="email" name="email" />
-    <button type="submit">Subscribe</button>
-  `;
-  document.body.appendChild(modalForm);
-  // MutationObserver automatically detects and attaches
-}, 2000);
-```
-
-**Note:** MutationObserver is active for "all" and "data-refref" modes. It's disabled in "false" mode.
-
-## Public API
-
-The script exposes `window.RefRefAttribution` with the following methods:
-
-### `getCode(): string | undefined`
-
-Get the current referral code (from URL or cookie).
-
-```typescript
-const code = window.RefRefAttribution.getCode();
-console.log(code); // "ABC123" or undefined
-```
-
-**Returns:**
-
-- `string`: The referral code if present
-- `undefined`: No referral code found
-
----
-
-### `attachTo(form: HTMLFormElement): void`
-
-Manually attach referral tracking to a specific form.
-
-```typescript
-const form = document.querySelector("#signup-form");
-window.RefRefAttribution.attachTo(form);
-```
-
-**Parameters:**
-
-- `form`: The form element to attach to
-
-**Behavior:**
-
-- Creates/updates hidden `<input type="hidden" name="refcode" />` field
-- Only sets value if referral code exists
-
----
-
-### `attachToAll(): void`
-
-Manually attach referral tracking to all forms (respects `data-auto-attach` mode).
-
-```typescript
-window.RefRefAttribution.attachToAll();
-```
-
-**Behavior (based on current mode):**
-
-- **"data-refref"**: Attaches to forms with `data-refref` attribute
-- **"all"**: Attaches to ALL forms
-- **"false"**: No-op (does nothing)
-
-**Use case:** Call after dynamically adding multiple forms in "false" mode.
-
----
-
-### `stopObserver(): void`
-
-Stop the MutationObserver from watching for new forms.
-
-```typescript
-window.RefRefAttribution.stopObserver();
-```
-
-**Use cases:**
-
-- Performance optimization (if you know no more forms will be added)
-- Cleanup before page unload
-- Switching to fully manual control
-
-**Note:** After calling `stopObserver()`, dynamically added forms won't be automatically tracked. You must manually call `attachTo()` or `attachToAll()`.
-
-## Complete Examples
-
-### Example 1: Default Setup (Opt-In with data-refref)
-
-```html
-<!DOCTYPE html>
-<html>
-  <head>
-    <script src="https://assets.refref.ai/attribution.v1.js"></script>
-  </head>
-  <body>
-    <!-- Only this form is tracked (has data-refref) -->
-    <form data-refref action="/signup" method="POST">
-      <input type="email" name="email" required />
-      <input type="password" name="password" required />
-      <button type="submit">Sign Up</button>
-      <!-- Hidden refcode field automatically injected when code exists -->
-    </form>
-
-    <!-- This form is NOT tracked (no data-refref) -->
-    <form action="/search" method="GET">
-      <input type="text" name="query" />
-      <button type="submit">Search</button>
-    </form>
-  </body>
-</html>
-```
-
-### Example 2: Track All Forms
-
-```html
-<!DOCTYPE html>
-<html>
-  <head>
-    <script
-      src="https://assets.refref.ai/attribution.v1.js"
-      data-auto-attach="all"
-    ></script>
-  </head>
-  <body>
-    <!-- Both forms are automatically tracked -->
-    <form action="/signup" method="POST">
-      <input type="email" name="email" />
-      <button type="submit">Sign Up</button>
-    </form>
-
-    <form action="/contact" method="POST">
-      <input type="text" name="name" />
-      <button type="submit">Contact</button>
-    </form>
-  </body>
-</html>
-```
-
-### Example 3: Custom Cookie Configuration
-
-```html
-<!DOCTYPE html>
-<html>
-  <head>
-    <script
-      src="https://assets.refref.ai/attribution.v1.js"
-      data-cookie-options='{"Domain":".example.com","Max-Age":2592000,"SameSite":"Strict"}'
-    ></script>
-  </head>
-  <body>
-    <form data-refref action="/signup" method="POST">
-      <input type="email" name="email" />
-      <button type="submit">Sign Up</button>
-    </form>
-  </body>
-</html>
-```
-
-### Example 4: Manual Control
-
-```html
-<!DOCTYPE html>
-<html>
-  <head>
-    <script
-      src="https://assets.refref.ai/attribution.v1.js"
-      data-auto-attach="false"
-    ></script>
-  </head>
-  <body>
-    <form id="signup-form" action="/signup" method="POST">
-      <input type="email" name="email" />
-      <button type="submit">Sign Up</button>
-    </form>
-
-    <script>
-      // Manual attachment
-      const form = document.querySelector("#signup-form");
-      window.RefRefAttribution.attachTo(form);
-
-      // Get current code
-      const code = window.RefRefAttribution.getCode();
-      console.log("Referral code:", code);
-
-      // Manually attach to dynamically added forms
-      setTimeout(() => {
-        const newForm = document.createElement("form");
-        newForm.innerHTML = `
-          <input type="email" name="email" />
-          <button type="submit">Newsletter</button>
-        `;
-        document.body.appendChild(newForm);
-
-        // Must manually attach in "false" mode
-        window.RefRefAttribution.attachTo(newForm);
-      }, 2000);
-    </script>
-  </body>
-</html>
-```
-
-### Example 5: React/SPA Integration
-
-```jsx
-import { useEffect } from "react";
-
-function SignupForm() {
-  useEffect(() => {
-    // Get referral code on component mount
-    const code = window.RefRefAttribution?.getCode();
-    console.log("Referral code:", code);
-
-    // Forms with data-refref automatically get tracking
-    // No manual attachment needed!
-  }, []);
-
-  return (
-    <form data-refref action="/signup" method="POST">
-      <input type="email" name="email" required />
-      <button type="submit">Sign Up</button>
-      {/* Hidden refcode field automatically injected */}
-    </form>
-  );
-}
-```
-
-## Integration with RefRef Widget
-
-The attribution script works seamlessly with the RefRef widget:
-
-1. **Attribution script** captures and stores referral codes from URL parameters
-2. **Widget** reads the same cookie (`refref-refcode`) during initialization
-3. **Widget** sends the referral code to the backend API for automatic attribution
-4. Both scripts use the same cookie key for consistency
-
-This ensures referral tracking works across your entire application.
-
-## URL Parameters
-
-The script automatically captures referral codes from URL query parameters:
-
-| Parameter | Description   | Example                               |
-| --------- | ------------- | ------------------------------------- |
-| `refcode` | Referral code | `https://yoursite.com?refcode=ABC123` |
-
-**Priority:** URL parameters override cookie values. If a user visits with a new `refcode`, it refreshes the cookie.
-
-## Cookie Storage
-
-- **Cookie name**: `refref-refcode`
-- **Default expiration**: 90 days (7776000 seconds)
-- **Storage**: Persists across browser sessions and page navigations
-- **Privacy**: Respects browser cookie settings and privacy preferences
-
-**Note:** If cookies are disabled, the script still works for the current session using URL parameters, but won't persist across sessions.
-
-## TypeScript Support
-
-The script is fully typed. When using the CDN version, TypeScript types are available:
-
-```typescript
-declare global {
-  interface Window {
-    RefRefAttribution: {
-      getCode(): string | undefined;
-      attachTo(form: HTMLFormElement): void;
-      attachToAll(): void;
-      stopObserver(): void;
-    };
-  }
-}
-```
-
-## Browser Support
-
-Supports all modern browsers:
-
-- ✅ Chrome
-- ✅ Firefox
-- ✅ Safari
-- ✅ Edge
-
-Requires JavaScript enabled.
-
-## Development
+## Checks
 
 ```bash
-# Install dependencies
-pnpm install
-
-# Run development server
-pnpm dev
-
-# Build for production
-pnpm build
-
-# Run tests
-pnpm test
-
-# Lint code
-pnpm lint
-
-# Type check
-pnpm type:check
+pnpm -F @refref/attribution-script test:run
+pnpm -F @refref/attribution-script type:check
+pnpm -F @refref/attribution-script lint
+pnpm -F @refref/attribution-script build
 ```
 
-## License
-
-MIT
+`pnpm dev` serves a small demo page (`index.html`). Build the Assets app after a change, so that it copies the new bundle.

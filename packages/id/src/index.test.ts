@@ -1,105 +1,107 @@
 import { describe, expect, it } from "vitest";
-import {
-  createId,
-  getValidEntityTypes,
-  InvalidEntityError,
-  isValidEntityType,
-  type EntityType,
-} from "./index";
+import { createId, InvalidEntityError, type EntityType } from "./index.js";
+
+// The ID contract: the prefix and body length of every entity type. The
+// `Record` type fails the type check when an entity type is missing here.
+const expected: Record<EntityType, [string, number]> = {
+  program: ["prg", 10],
+  benefitRule: ["bfr", 10],
+  rewardTermsVersion: ["rtv", 10],
+  attributionPolicyVersion: ["apv", 10],
+  programDeliverySettings: ["pds", 10],
+  customUnit: ["cun", 10],
+  sourceNamespace: ["snm", 10],
+  paidHistoryNamespace: ["phs", 10],
+  webhookEndpoint: ["whe", 10],
+  projectSecrets: ["psc", 10],
+  user: ["usr", 13],
+  workspace: ["ws", 13],
+  workspaceMember: ["wm", 13],
+  account: ["acc", 13],
+  invitation: ["ivt", 13],
+  apikey: ["aki", 13],
+  project: ["prj", 13],
+  participant: ["pt", 16],
+  participantRekey: ["prk", 16],
+  programEnrollment: ["enr", 16],
+  referralCode: ["rco", 16],
+  referralLink: ["lk", 16],
+  referral: ["rf", 16],
+  referralVoid: ["rfv", 16],
+  acquisition: ["acq", 16],
+  identification: ["idn", 16],
+  reference: ["rfk", 16],
+  subscription: ["sbn", 16],
+  subscriptionResource: ["srs", 16],
+  purchase: ["pur", 16],
+  purchaseAdjustment: ["pua", 16],
+  earnedReward: ["erw", 16],
+  rewardAdjustment: ["rwa", 16],
+  rewardVoid: ["rvd", 16],
+  benefitAllowance: ["alw", 16],
+  benefitCapUsage: ["bcu", 16],
+  rewardFulfillment: ["rfu", 16],
+  rewardFulfillmentChange: ["rfh", 16],
+  paidHistoryEvidence: ["phe", 16],
+  session: ["ses", 16],
+  verification: ["vrf", 16],
+  request: ["rq", 16],
+  event: ["ev", 20],
+  touch: ["tc", 20],
+  conversionAttribution: ["cnv", 20],
+  rewardEvaluation: ["rwe", 20],
+  subscriptionFact: ["sfa", 20],
+  subscriptionFactKey: ["sfk", 20],
+  intakeReceipt: ["irt", 20],
+  webhookEvent: ["wev", 20],
+  webhookDelivery: ["whd", 20],
+  webhookDeliveryAttempt: ["wha", 20],
+  rateLimit: ["rlm", 20],
+  handle: ["hd", 25],
+};
+
+const prefixes = Object.values(expected).map(([prefix]) => prefix);
 
 describe("@refref/id", () => {
   describe("createId", () => {
-    it("should create IDs with correct format", () => {
-      const id = createId("user");
-      // Format: prefix_cuid2 where cuid2 is 24 chars
-      expect(id).toMatch(/^usr_[a-z0-9]{24}$/);
+    it.each(Object.entries(expected))(
+      "creates a %s ID with its prefix and body length",
+      (entityType, [prefix, length]) => {
+        expect(createId(entityType as EntityType)).toMatch(
+          new RegExp(`^${prefix}_[a-z0-9]{${length}}$`),
+        );
+      },
+    );
+
+    it("gives every entity type its own prefix", () => {
+      expect(new Set(prefixes).size).toBe(prefixes.length);
+    });
+
+    it("uses no prefix that other systems commonly use, or a locale", () => {
+      for (const taken of ["sub", "evt", "src", "in", "pdl", "sb", "en"])
+        expect(prefixes).not.toContain(taken);
+    });
+
+    it("gives a handle, the bearer ID of a browser, at least 128 bits", () => {
+      const body = createId("handle").slice("hd_".length);
+      expect(body.length * Math.log2(36)).toBeGreaterThanOrEqual(128);
     });
 
     it("should create unique IDs", () => {
       const ids = new Set<string>();
-      const iterations = 1000;
-
-      for (let i = 0; i < iterations; i++) {
-        ids.add(createId("user"));
-      }
-
-      expect(ids.size).toBe(iterations);
+      for (let i = 0; i < 10_000; i++) ids.add(createId("program"));
+      expect(ids.size).toBe(10_000);
     });
 
     it("should throw InvalidEntityError for invalid entity types", () => {
       expect(() => createId("invalid" as EntityType)).toThrow(
         InvalidEntityError,
       );
-      expect(() => createId("unknown" as EntityType)).toThrow(
-        InvalidEntityError,
-      );
-    });
-
-    describe("entity type prefixes", () => {
-      const entityTests: [EntityType, string][] = [
-        ["user", "usr"],
-        ["session", "ses"],
-        ["account", "acc"],
-        ["verification", "ver"],
-        ["product", "prd"],
-        ["productUser", "pu"],
-        ["invitation", "inv"],
-        ["apikey", "key"],
-        ["programTemplate", "pgt"],
-        ["program", "prg"],
-        ["programUser", "pru"],
-        ["eventDefinition", "evd"],
-        ["participant", "prt"],
-        ["rewardRule", "rwr"],
-        ["reward", "rwd"],
-        ["productSecrets", "psec"],
-        ["refcode", "rc"],
-        ["referral", "ref"],
-        ["event", "evt"],
-        ["org", "org"],
-        ["orgUser", "ou"],
-      ];
-
-      it.each(entityTests)(
-        "should create %s ID with %s prefix",
-        (entityType, expectedPrefix) => {
-          const id = createId(entityType);
-          expect(id).toMatch(new RegExp(`^${expectedPrefix}_[a-z0-9]{24}$`));
-        },
-      );
-    });
-  });
-
-  describe("isValidEntityType", () => {
-    it("should return true for valid entity types", () => {
-      expect(isValidEntityType("user")).toBe(true);
-      expect(isValidEntityType("product")).toBe(true);
-      expect(isValidEntityType("program")).toBe(true);
-      expect(isValidEntityType("reward")).toBe(true);
-    });
-
-    it("should return false for invalid entity types", () => {
-      expect(isValidEntityType("invalid")).toBe(false);
-      expect(isValidEntityType("unknown")).toBe(false);
-      expect(isValidEntityType("")).toBe(false);
-      expect(isValidEntityType("User")).toBe(false);
-    });
-  });
-
-  describe("getValidEntityTypes", () => {
-    it("should return an array of all valid entity types", () => {
-      const validTypes = getValidEntityTypes();
-
-      expect(Array.isArray(validTypes)).toBe(true);
-      expect(validTypes.length).toBeGreaterThan(0);
-      expect(validTypes).toContain("user");
-      expect(validTypes).toContain("product");
-      expect(validTypes).toContain("program");
-    });
-
-    it("should return all 21 entity types", () => {
-      const validTypes = getValidEntityTypes();
-      expect(validTypes.length).toBe(21);
+      // An inherited property is not an entity type.
+      for (const inherited of ["toString", "constructor", "__proto__"])
+        expect(() => createId(inherited as EntityType)).toThrow(
+          InvalidEntityError,
+        );
     });
   });
 
@@ -114,11 +116,8 @@ describe("@refref/id", () => {
 
     it("should list all valid entity types in error message", () => {
       const error = new InvalidEntityError("test");
-      const validTypes = getValidEntityTypes();
-
-      validTypes.forEach((type) => {
+      for (const type of Object.keys(expected))
         expect(error.message).toContain(type);
-      });
     });
   });
 });

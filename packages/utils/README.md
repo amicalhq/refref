@@ -1,54 +1,41 @@
 # @refref/utils
 
-Shared utilities and plugins for RefRef applications.
+The Fastify plugins that the RefRef servers share.
 
-## Plugins
+## Entry points
 
-### CoreDB Plugin
+- `coredbPlugin` attaches an existing database of `@refref/coredb` to Fastify and its requests. The application owns the connection and closes it at shutdown.
+- `errorsPlugin` installs the error and not-found handlers that send the one error body of the RefRef APIs, `{ error: { code, message, details?, requestId? } }`. `sendV1Error` and `sendAppsV1Error` send the same body from a route, each with the codes of its namespace. `sendV1ReferralError` and `sendAppsV1ReferralError` send a `ReferralError` of `@refref/referral`.
+- `errorServerOptions` are the Fastify server options for the errors that never reach the error handler (a malformed URL, a header section that is too large), and the request id `req_<id>`.
+- `registerRequestLimits(fastify, db, limitOf)` limits each route of a scope with a fixed-window count in the `request_limit` table, so every instance shares the counts. A request over the limit gets 429 `RATE_LIMIT_EXCEEDED` with `Retry-After`. `clientAddressKey(ip)` gives the client part of a limit key: the /64 of an IPv6 address, or an IPv4 address as it is.
 
-Fastify plugin that provides database connectivity using `@refref/coredb`.
-
-#### Features
-
-- Initializes database connection pool at server startup
-- Decorates Fastify instance with `db` property
-- Decorates request with `db` property for easy access
-- Handles graceful shutdown and cleanup
-- TypeScript-safe with proper type declarations
-
-#### Usage
-
-```typescript
+```ts
 import Fastify from "fastify";
-import { coredbPlugin } from "@refref/utils";
+import { createDb } from "@refref/coredb";
+import {
+  coredbPlugin,
+  errorServerOptions,
+  errorsPlugin,
+  sendV1Error,
+} from "@refref/utils";
 
-const app = Fastify();
-
-// Register the plugin
-await app.register(coredbPlugin);
-
-// Use in handlers via request.db
-app.get("/example", async (request, reply) => {
-  const result = await request.db.query.users.findMany();
-  return result;
-});
+const db = createDb(process.env.DATABASE_URL!);
+const app = Fastify({ ...errorServerOptions });
+await app.register(errorsPlugin);
+await app.register(coredbPlugin, { db });
+app.addHook("onClose", () => db.$client.end({ timeout: 5 }));
+app.get("/items/:id", (_request, reply) =>
+  sendV1Error(reply, "NOT_FOUND", "Item not found"),
+);
 ```
 
-#### Environment Variables
+## Error handling
 
-- `DATABASE_URL` (required) - PostgreSQL connection string
+The error handler sends 400 `VALIDATION_ERROR` for a request that its route schema refuses, 429 `RATE_LIMIT_EXCEEDED` for a rate-limit error, `INVALID_REQUEST` with its own status for another Fastify 4xx error, and 500 `INTERNAL_SERVER_ERROR` for every other error. The body never shows an internal message. The logged copy of a database error leaves out the SQL text and its parameters, because they can hold personal data.
 
-#### Type Declarations
+## Development
 
-The plugin extends Fastify types:
-
-```typescript
-declare module "fastify" {
-  interface FastifyInstance {
-    db: DBType;
-  }
-  interface FastifyRequest {
-    db: DBType;
-  }
-}
+```bash
+pnpm -F @refref/utils type:check
+pnpm -F @refref/utils lint
 ```

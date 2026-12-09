@@ -1,0 +1,14 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "outputs": [
+        "public/*.js",
+        "public/*.js.map",
+        "public/app/**",
+        "public/_headers"
+      ]
+    }
+  }
+}

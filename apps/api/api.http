@@ -1,7 +1,98 @@
-@host = http://localhost:3001
+@baseUrl = http://localhost:3001
+@apiKey = replace-with-local-workspace-key
+@projectId = replace-with-project-id
+@programId = replace-with-program-id
+@handle = replace-with-refref_handle-cookie-value
+@otherHandle = replace-with-the-refref_handle-cookie-value-of-another-browser
+@code = replace-with-a-referral-code-of-the-project
 
-### Health Check - Root
-GET {{host}}/
+### Health
+GET {{baseUrl}}/health
 
-### Health Check - Health Endpoint
-GET {{host}}/health
+### Enroll a participant in a Program; the call resolves the participant (group, "org-1") or creates it
+POST {{baseUrl}}/v1/enrollments
+X-Api-Key: {{apiKey}}
+Content-Type: application/json
+
+{"projectId":"{{projectId}}","participant":{"kind":"group","externalId":"org-1"},"programId":"{{programId}}"}
+
+### Issue the participant's share code; it needs no open enrollment
+POST {{baseUrl}}/v1/referral-codes
+X-Api-Key: {{apiKey}}
+Content-Type: application/json
+
+{"projectId":"{{projectId}}","participant":{"kind":"group","externalId":"org-1"},"programId":"{{programId}}"}
+
+### Add a vanity link to that code; a participant without a code in the Program gets 404 and nothing is written
+POST {{baseUrl}}/v1/referral-links
+X-Api-Key: {{apiKey}}
+Content-Type: application/json
+
+{"projectId":"{{projectId}}","participant":{"kind":"group","externalId":"org-1"},"programId":"{{programId}}","slug":"org-1"}
+
+### Signup at account creation; identify names the handle of the browser (the refref_handle cookie) and returns identified; the first fact creates the participant (group, "org-2") and the individual actor
+POST {{baseUrl}}/v1/track/events
+X-Api-Key: {{apiKey}}
+Content-Type: application/json
+
+{"type":"signup","projectId":"{{projectId}}","sourceEventId":"signup:org-2","participant":{"kind":"group","externalId":"org-2"},"actor":{"kind":"individual","externalId":"user-2"},"occurredAt":"2026-09-22T12:00:00.000Z","identify":{"handle":"{{handle}}"}}
+
+### When the signup comes later (for example at email verification), identify the handle at account creation and send the signup without identify at the milestone. A handle is identified once: the handle above, already identified to org-2, gets 409 here; use the handle of another browser
+POST {{baseUrl}}/v1/identify
+X-Api-Key: {{apiKey}}
+Content-Type: application/json
+
+{"projectId":"{{projectId}}","handle":"{{handle}}","participant":{"kind":"group","externalId":"org-3"}}
+
+### A magic link starts in this browser: identify its handle to the reference of the flow (a digest of the link's token); the default expiry is 24 hours
+POST {{baseUrl}}/v1/identify
+X-Api-Key: {{apiKey}}
+Content-Type: application/json
+
+{"projectId":"{{projectId}}","handle":"{{otherHandle}}","reference":{"key":"magic-link:sha256-of-token"}}
+
+### The link is opened on another device and the account is created: resolve the reference once; another participant gets 409
+POST {{baseUrl}}/v1/identify
+X-Api-Key: {{apiKey}}
+Content-Type: application/json
+
+{"projectId":"{{projectId}}","reference":{"key":"magic-link:sha256-of-token"},"participant":{"kind":"group","externalId":"org-4"}}
+
+### A signup without a key or a time (one signup per participant), with the referral code that the referee entered
+POST {{baseUrl}}/v1/track/events
+X-Api-Key: {{apiKey}}
+Content-Type: application/json
+
+{"type":"signup","projectId":"{{projectId}}","participant":{"kind":"group","externalId":"org-4"},"refCode":"{{code}}"}
+
+### Fully paid order, with exact decimal-string minor units; the Event key (order-paid:order-1) and time (paidAt) are derived
+POST {{baseUrl}}/v1/track/events
+X-Api-Key: {{apiKey}}
+Content-Type: application/json
+
+{"type":"purchase","projectId":"{{projectId}}","participant":{"kind":"group","externalId":"org-2"},"purchase":{"resourceType":"order","externalResourceId":"order-1","paidAt":"2026-09-22T12:01:00.000Z","currency":"USD","currencyExponent":2,"paidAmountMinor":"1200","taxMinor":"200","commissionableAmountMinor":"1000"}}
+
+### One paid-history proof for the participant; coverage starts at or before its signup binding; an unknown participant gets 404
+POST {{baseUrl}}/v1/evidence/paid-history
+X-Api-Key: {{apiKey}}
+Content-Type: application/json
+
+{"projectId":"{{projectId}}","sourceEvidenceId":"history:org-2:order-1","participant":{"kind":"group","externalId":"org-2"},"coverage":{"from":"2026-09-22T12:00:00.000Z","through":"2026-09-22T12:01:00.000Z","complete":true,"purchaseKeys":[{"resourceType":"order","externalResourceId":"order-1"}]},"sourceSnapshot":{"source":"example billing ledger","orderIds":["order-1"]}}
+
+### A tenant-defined Event; accepted only when a benefit rule of the Project names custom_review (422 otherwise)
+POST {{baseUrl}}/v1/track/events
+X-Api-Key: {{apiKey}}
+Content-Type: application/json
+
+{"type":"custom_review","projectId":"{{projectId}}","sourceEventId":"review:org-2:1","participant":{"kind":"group","externalId":"org-2"},"occurredAt":"2026-09-22T12:02:00.000Z"}
+
+### Your IDs change: rename the participant (group, "org-4"); the old ID keeps naming it, and a retry changes nothing; a new ID that a participant holds or retired gets 409
+POST {{baseUrl}}/v1/participants/rekey
+X-Api-Key: {{apiKey}}
+Content-Type: application/json
+
+{"projectId":"{{projectId}}","participant":{"kind":"group","externalId":"org-4"},"newExternalId":"org-4-renamed"}
+
+### Discover the Program's benefit rules
+GET {{baseUrl}}/v1/reward-rules?projectId={{projectId}}&programId={{programId}}
+X-Api-Key: {{apiKey}}

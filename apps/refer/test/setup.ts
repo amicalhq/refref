@@ -17,21 +17,25 @@ vi.mock("@refref/coredb", async (importOriginal) => {
     onConflictDoNothing: vi.fn().mockReturnThis(),
     update: vi.fn().mockReturnThis(),
     set: vi.fn().mockReturnThis(),
-    transaction: vi.fn(async (fn) => fn(mockDb)),
-    query: {
-      refcode: {
-        findFirst: vi.fn().mockResolvedValue(null),
-      },
-      participant: {
-        findFirst: vi.fn().mockResolvedValue(null),
-      },
-      product: {
-        findFirst: vi.fn().mockResolvedValue(null),
-      },
-      reflink: {
-        findFirst: vi.fn().mockResolvedValue(null),
-      },
-    },
+    transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(mockDb)),
+    query: Object.fromEntries(
+      [
+        "workspace",
+        "project",
+        "program",
+        "programEnrollment",
+        "referralCode",
+        "referralLink",
+        "projectSecrets",
+        "benefitRule",
+      ].map((name) => [
+        name,
+        {
+          findFirst: vi.fn().mockResolvedValue(undefined),
+          findMany: vi.fn().mockResolvedValue([]),
+        },
+      ]),
+    ),
   };
 
   return {

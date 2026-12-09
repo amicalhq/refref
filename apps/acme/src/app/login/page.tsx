@@ -27,7 +27,7 @@ export default function LoginPage() {
         credentials: "include",
       });
 
-      const result = await response.json();
+      const result = (await response.json()) as { error?: string };
 
       if (!response.ok) {
         setError(result.error || "Login failed");
@@ -37,7 +37,7 @@ export default function LoginPage() {
 
       // Redirect to dashboard after successful login
       router.push("/dashboard");
-    } catch (err) {
+    } catch {
       setError("Network error. Please try again.");
       setLoading(false);
     }
@@ -46,7 +46,7 @@ export default function LoginPage() {
   return (
     <div style={{ maxWidth: "400px", margin: "100px auto", padding: "20px" }}>
       <h1>ACME Login</h1>
-      <p>Test application for RefRef integration</p>
+      <p>A demo store for RefRef</p>
 
       {error && (
         <div
@@ -63,7 +63,10 @@ export default function LoginPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} style={{ marginTop: "30px" }}>
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        style={{ marginTop: "30px" }}
+      >
         <div style={{ marginBottom: "15px" }}>
           <label
             htmlFor="email"
@@ -131,7 +134,7 @@ export default function LoginPage() {
 
       <div style={{ marginTop: "20px", textAlign: "center" }}>
         <a href="/signup" style={{ color: "#0070f3" }}>
-          Don't have an account? Sign up
+          Don&apos;t have an account? Sign up
         </a>
       </div>
     </div>

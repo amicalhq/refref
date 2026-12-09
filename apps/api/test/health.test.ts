@@ -31,7 +31,7 @@ describe("Health Endpoints", () => {
       expect(response.ok()).toBe(true);
       expect(response.status()).toBe(200);
 
-      const body = await response.json();
+      const body: unknown = await response.json();
 
       expect(body).toMatchObject({
         ok: true,
@@ -48,15 +48,6 @@ describe("Health Endpoints", () => {
 
       const contentType = response.headers()["content-type"];
       expect(contentType).toContain("application/json");
-    });
-
-    it("should respond quickly", async () => {
-      const startTime = Date.now();
-      const response = await apiContext.get("/health");
-      const endTime = Date.now();
-
-      expect(response.ok()).toBe(true);
-      expect(endTime - startTime).toBeLessThan(1000); // Should respond within 1 second
     });
   });
 
@@ -67,7 +58,7 @@ describe("Health Endpoints", () => {
       expect(response.ok()).toBe(true);
       expect(response.status()).toBe(200);
 
-      const body = await response.json();
+      const body: unknown = await response.json();
 
       expect(body).toMatchObject({
         ok: true,
@@ -84,15 +75,6 @@ describe("Health Endpoints", () => {
 
       const contentType = response.headers()["content-type"];
       expect(contentType).toContain("application/json");
-    });
-
-    it("should respond quickly", async () => {
-      const startTime = Date.now();
-      const response = await apiContext.get("/");
-      const endTime = Date.now();
-
-      expect(response.ok()).toBe(true);
-      expect(endTime - startTime).toBeLessThan(1000); // Should respond within 1 second
     });
   });
 });

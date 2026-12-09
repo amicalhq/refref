@@ -1,78 +1,96 @@
-import { widgetStore } from "../../lib/store";
-import { ReferralWidgetPresentation } from "@refref/ui/components/referral-widget/referral-widget-presentation";
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
+import { ReferralWidgetPresentation } from "@refref/ui/components/referral-widget/referral-widget-presentation";
+import { widgetThemeStyle } from "@refref/ui/lib/widget-theme";
+import type { WidgetTab } from "@refref/ui/components/referral-widget/referral-widget-panel";
+import {
+  hasNewReward,
+  markRewardsSeen,
+  refreshActivity,
+} from "../../lib/rewards";
+import { useWidgetScheme } from "../../lib/scheme";
+import { widgetShown, widgetStore } from "../../lib/store";
+import { WidgetRewards } from "./rewards";
+
+const pressLauncher = () => widgetStore.getState().toggleFrom(null);
+
+const selectTab = (tab: WidgetTab) => widgetStore.setState({ tab });
 
 export function Widget() {
-  const { isOpen, setIsOpen, config } = useStore(widgetStore);
-  const portalContainerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (portalContainerRef.current) {
-      // Set the portal container on the window object for the Dialog
-      (window as any).__PORTAL_CONTAINER__ = portalContainerRef.current;
-    }
-    return () => {
-      if ((window as any).__PORTAL_CONTAINER__ === portalContainerRef.current) {
-        (window as any).__PORTAL_CONTAINER__ = null;
-      }
-    };
-  }, []);
-
-  if (!config) {
-    return null;
-  }
-
-  // Map widget config to ReferralWidgetPresentation props
-  const handleShare = useCallback(
-    (channel: string) => {
-      const shareUrl = config.referralLink;
-      const shareText = config.shareMessage;
-      switch (channel) {
-        case "x":
-        case "twitter":
-          window.open(
-            `https://twitter.com/intent/tweet?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(shareText)}`,
-          );
-          break;
-        case "linkedin":
-          window.open(
-            `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`,
-          );
-          break;
-        case "facebook":
-          window.open(
-            `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`,
-          );
-          break;
-        case "email":
-          window.open(
-            `mailto:?subject=Check this out&body=${encodeURIComponent(shareText + "\n" + shareUrl)}`,
-          );
-          break;
-        case "copy":
-          navigator.clipboard.writeText(shareUrl);
-          // TODO: Show toast notification
-          break;
-        case "share":
-          if (navigator.share) {
-            navigator.share({ title: shareText, url: shareUrl });
-          }
-          break;
-      }
-    },
-    [config.referralLink, config.shareMessage],
+  const {
+    isOpen,
+    setIsOpen,
+    config,
+    brand,
+    showBranding,
+    anchor,
+    mount,
+    offer,
+    rewardsOnly,
+    tab,
+    newReward,
+    shown,
+    app,
+  } = useStore(
+    widgetStore,
+    useShallow((state) => ({
+      isOpen: state.isOpen,
+      setIsOpen: state.setIsOpen,
+      config: state.config,
+      brand: state.brand,
+      showBranding: state.showBranding,
+      anchor: state.anchor,
+      mount: state.mount,
+      offer: state.offer,
+      rewardsOnly: state.rewardsOnly,
+      tab: state.tab,
+      newReward: hasNewReward(state),
+      shown: widgetShown(state),
+      app: state.app,
+    })),
   );
+  const scheme = useWidgetScheme(config.theme.mode);
+  const style = useMemo(
+    () => widgetThemeStyle(config.theme, scheme, brand.color),
+    [config.theme, scheme, brand.color],
+  );
+  // An open Rewards tab refreshes old pages and shows the newest Reward,
+  // so the dot clears. An inline card is always open.
+  const rewardsOpen =
+    (isOpen || Boolean(mount)) && (rewardsOnly || tab === "rewards");
+  useEffect(() => {
+    if (rewardsOpen) refreshActivity();
+  }, [rewardsOpen]);
+  useEffect(() => {
+    if (rewardsOpen && newReward) markRewardsSeen();
+  }, [rewardsOpen, newReward]);
+  // Popovers, dialogs, and menus render here, inside the themed root.
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+
+  if (!shown) return null;
 
   return (
-    <>
-      <div ref={portalContainerRef} id="widget-portal-container" />
+    <div style={style}>
       <ReferralWidgetPresentation
+        mode={mount ? "inline" : "floating"}
         isOpen={isOpen}
         onOpenChange={setIsOpen}
+        onLauncherClick={pressLauncher}
+        anchor={anchor}
         config={config}
-        container={portalContainerRef.current}
+        brand={brand}
+        dark={scheme === "dark"}
+        container={container}
+        showBranding={showBranding}
+        offer={offer}
+        rewards={<WidgetRewards />}
+        newReward={newReward}
+        tab={rewardsOnly ? "rewards" : tab}
+        onTabChange={selectTab}
+        app={app}
       />
-    </>
+      <div ref={setContainer} />
+    </div>
   );
 }

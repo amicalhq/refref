@@ -22,26 +22,30 @@
     }
   },
   "scripts": {
-    "build": "bunchee",
+    "build": "bunchee --tsconfig tsconfig.build.json",
     "clean": "rm -rf dist",
-    "lint": "eslint src/",
-    "type:check": "tsc --noEmit"
+    "lint": "eslint .",
+    "type:check": "tsc --noEmit",
+    "test:db": "vitest run"
   },
   "devDependencies": {
-    "@refref/eslint-config": "workspace:*",
     "@refref/typescript-config": "workspace:*",
-    "@types/node": "^22.15.3",
-    "bunchee": "^6.4.0",
-    "eslint": "^9.26.0",
-    "typescript": "5.8.3"
+    "@types/node": "^24.13.3",
+    "@typescript/native": "catalog:",
+    "bunchee": "^7.0.0",
+    "eslint": "^9.39.5",
+    "typescript": "catalog:",
+    "vitest": "^4.1.11"
   },
   "dependencies": {
+    "@better-auth/api-key": "^1.7.15",
     "@refref/coredb": "workspace:*",
     "@refref/email-templates": "workspace:*",
-    "@refref/utils": "workspace:*",
+    "@refref/id": "workspace:*",
     "@refref/types": "workspace:*",
-    "better-auth": "^1.3.34",
-    "resend": "^4.6.0",
-    "drizzle-orm": "0.44.7"
+    "better-auth": "^1.7.15",
+    "better-call": "1.4.4",
+    "drizzle-orm": "0.45.2",
+    "zod": "^4.5.1"
   }
 }

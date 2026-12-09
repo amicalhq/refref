@@ -1,169 +1,50 @@
-# RefRef Refer Server
+# RefRef redirect service
 
-Public-facing Fastify server for handling referral redirects.
+The public Fastify service of referral share links. A visit records a click (a `touch`) and redirects the visitor to the Project's page with a short-lived handoff token. The landing script (`@refref/attribution-script`) exchanges the token with the product API for the browser's handle.
 
-## Overview
+## Routes
 
-The refer server provides public endpoints for:
+| Route                     | Result                                                                 |
+| ------------------------- | ---------------------------------------------------------------------- |
+| `GET /:code`              | The share link of a `referralCode`                                     |
+| `GET /:projectSlug/:slug` | A vanity link (`referralLink`) of the Project with that `project.slug` |
+| `GET /`, `GET /health`    | Health                                                                 |
 
-- **Referral Link Redirects** (`/:id`) - Redirects referral links to target URLs with attribution
+Each link route reads an optional `to` query parameter, the absolute URL of a page. A vanity link can also store a page (`referralLink.destinationUrl`).
 
-## Development
+- An accepted arrival goes to `to`, else to the link page, else to the landing page of the Program, with a 307 redirect. The service keeps the query parameters and the fragment of the page and adds `refref_handoff`, a signed token. It adds no name, email, participant ID, or referral code.
+- The service accepts `to` and a link page only when the origin (scheme, host, and port) equals the origin of the Project `url` or of the Program landing page, and the URL has no user name or password (`arrivalDestination` of `@refref/referral`). It ignores any other value, so it is never an open redirect.
+- `createTouch` of `@refref/referral` can reject an arrival, for example when the Program is not active. A rejected arrival is not an error: the service records no touch and redirects to the same page without `refref_handoff`, else to the Project `url`. A Project without a website answers 404.
+- A code, a vanity slug, or a Project slug that does not resolve answers 404 `NOT_FOUND`.
 
-### Run Development Server
+Redirect responses have `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Error bodies use the API error envelope, `{ error: { code, message, requestId } }`. Public requests are limited to 10,000 per minute; the next request gets 429 `RATE_LIMIT_EXCEEDED`.
 
-```bash
-# Start refer server (port 3002)
-pnpm -F @refref/refer dev
+A redirect alone creates no participant, no referral, no Event, and no Reward.
 
-# Run tests
-pnpm -F @refref/refer test
+## Environment
 
-# Run tests in watch mode
-pnpm -F @refref/refer test:watch
+`src/env.ts` parses the environment once at startup. A missing or invalid variable stops the start with a message that names each bad variable and shows no value. See `.env.example`.
+
+| Variable       | Default       | Meaning                                                       |
+| -------------- | ------------- | ------------------------------------------------------------- |
+| `DATABASE_URL` | (required)    | A `postgres://` or `postgresql://` URL of a migrated database |
+| `PORT`         | `3002`        | The port of the server                                        |
+| `HOST`         | `0.0.0.0`     | The host of the server                                        |
+| `LOG_LEVEL`    | `info`        | A pino level, or `silent`                                     |
+| `NODE_ENV`     | `development` | `development`, `test`, or `production`                        |
+
+The service writes JSON log lines to stdout with the Fastify (pino) logger. A request line has the path without its query string.
+
+## Run and test
+
+```sh
+cp .env.example .env
+pnpm -F @refref/refer dev        # http://localhost:3002
+pnpm -F @refref/refer build && pnpm -F @refref/refer start
+
+pnpm -F @refref/refer type:check
+pnpm -F @refref/refer lint
+pnpm -F @refref/refer test:run
 ```
 
-### Environment Variables
-
-Create `.env` in the refer app directory:
-
-```bash
-# Database
-DATABASE_URL="postgresql://postgres:postgres@localhost:5432/refref"
-
-# Server Configuration
-PORT=3002
-HOST="0.0.0.0"
-LOG_LEVEL="info"
-NODE_ENV="development"
-```
-
-## API Endpoints
-
-### Referral Link Redirect
-
-```
-GET /:slug
-```
-
-Redirects to the target URL associated with the referral link slug.
-
-**Performance:**
-
-- Optimized with database index on `referral_link.slug`
-- Single JOIN query for fast lookups
-- Minimal latency for redirect operations
-
-**Response:**
-
-- `302 Found` - Redirects to target URL
-- `404 Not Found` - Invalid or expired referral link
-
-### Health Check
-
-```
-GET /health
-```
-
-Returns server health status.
-
-**Response:**
-
-```json
-{
-  "status": "ok",
-  "timestamp": "2025-01-01T00:00:00.000Z"
-}
-```
-
-## Architecture
-
-### Key Features
-
-- **Fastify Framework** - High-performance web framework
-- **CORS Enabled** - Allows cross-origin requests
-- **Rate Limiting** - Prevents abuse (100 requests/minute global limit)
-- **Graceful Shutdown** - Handles SIGINT/SIGTERM signals
-- **Structured Logging** - JSON-formatted logs via Pino
-
-### Directory Structure
-
-```
-apps/refer/
-├── src/
-│   ├── index.ts           # Server entry point
-│   ├── routes/
-│   │   ├── health.ts      # Health check endpoint
-│   │   └── r.ts           # Referral link redirects
-│   └── app.ts             # Fastify app setup
-├── test/                  # Vitest tests
-├── package.json
-├── tsconfig.json
-└── README.md
-```
-
-## Production Deployment
-
-### Referral Redirect Deployment
-
-The `/:id` redirect endpoint can be deployed as:
-
-- **Cloudflare Workers** - Global edge deployment
-- **Vercel/Netlify** - Serverless functions
-- **Traditional Server** - Docker container or VPS
-
-Ensure database connection is configured properly for production.
-
-## Testing
-
-```bash
-# Run all tests
-pnpm -F @refref/refer test
-
-# Watch mode
-pnpm -F @refref/refer test:watch
-
-# With UI
-pnpm -F @refref/refer test:ui
-```
-
-Tests use:
-
-- **Vitest** - Fast test runner
-- **Playwright** - HTTP request testing
-- In-memory database or mocks
-
-## Performance Optimization
-
-### Referral Redirect Optimization
-
-The `/:slug` endpoint is highly optimized:
-
-1. **Database Index** - `referral_link.slug` has an index for fast lookups
-2. **Single Query** - Uses JOIN to fetch all data in one query
-3. **Connection Pooling** - Efficient database connection management
-4. **Minimal Processing** - Direct redirect without complex logic
-
-## Troubleshooting
-
-### Referral Redirects Not Working
-
-1. Check database connection
-2. Verify referral link exists in database
-3. Check server logs for errors
-4. Ensure database index exists on `referral_link.slug`
-
-### Port Already in Use
-
-Change port in `.env`:
-
-```bash
-PORT=3003
-```
-
-## Related Documentation
-
-- [apps/assets](../assets/README.md) - Production script serving
-- [apps/api](../api/README.md) - Authenticated API endpoints
-- [apps/webapp](../webapp/README.md) - Web application
-- [packages/coredb](../../packages/coredb/README.md) - Database schema
+The tests use a mock database. `buildApp({ env, db })` takes a caller-owned database, where `env` comes from `parseEnv`.

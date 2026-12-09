@@ -4,10 +4,9 @@ dist/
 # Generated assets (built from packages)
 public/*.js
 public/*.js.map
-
-# Keep configuration files
-!public/_headers
-!public/_redirects
+public/app/
+# The page build writes the headers with the API origin of its build.
+public/_headers
 
 # Dependencies
 node_modules/

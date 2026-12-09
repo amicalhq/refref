@@ -27,11 +27,6 @@ const coredbPlugin: FastifyPluginAsync<{ db: DBType }> = async (
   });
 
   fastify.log.info("Database connection initialized");
-
-  // Cleanup on server close
-  fastify.addHook("onClose", async () => {
-    fastify.log.info("Closing database connections");
-  });
 };
 
 export default fp(coredbPlugin, {

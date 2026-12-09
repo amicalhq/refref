@@ -1,52 +1,102 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "ui": "tui",
-  "concurrency": "100",
+  "concurrency": "4",
+  "globalPassThroughEnv": [
+    "CI",
+    "HOME",
+    "HOST",
+    "LOG_LEVEL",
+    "PATH",
+    "PORT",
+    "TEST_DATABASE_URL",
+    "TMPDIR",
+    "VITEST_MAX_WORKERS"
+  ],
   "globalEnv": [
-    "INFISICAL_TOKEN",
-    "BETTER_AUTH_SECRET",
-    "DATABASE_URL",
-    "NEXT_PUBLIC_APP_URL",
-    "NEXT_PUBLIC_ASSETS_URL",
-    "BETTER_AUTH_URL",
     "NODE_ENV",
-    "RESEND_API_KEY",
+    "DATABASE_URL",
+    "BETTER_AUTH_SECRET",
     "GOOGLE_CLIENT_ID",
     "GOOGLE_CLIENT_SECRET",
-    "REFERRAL_PROGRAM_CLIENT_ID",
-    "REFERRAL_PROGRAM_CLIENT_SECRET",
-    "NEXT_PUBLIC_REFREF_PRODUCT_ID",
-    "NEXT_PUBLIC_REFREF_PROGRAM_ID",
+    "ENABLE_PASSWORD_AUTH",
+    "ENABLED_SOCIAL_AUTH",
+    "APP_URL",
+    "AUTH_APP_URL",
+    "CORE_URL",
+    "REFERRAL_HOST_URL",
+    "TRUSTED_ORIGINS",
+    "AUTH_COOKIE_SAME_SITE",
+    "REFERRAL_WORKER_ENABLED",
+    "TRUST_PROXY",
+    "WEBHOOK_ALLOW_PRIVATE_TARGETS",
+    "REFREF_PROJECT_ID",
+    "REFREF_PROGRAM_ID",
+    "REFREF_API_KEY",
+    "REFREF_CLIENT_SECRET",
+    "REFREF_WEBHOOK_SECRET",
+    "REFREF_API_URL",
+    "REFREF_SEED_API_KEY",
+    "REFREF_SEED_CLIENT_SECRET",
+    "REFREF_SEED_LANDING_URL",
+    "REFREF_DEMO_EMAIL",
+    "REFREF_DEMO_PASSWORD",
+    "NEXT_PUBLIC_REFREF_API_URL",
+    "NEXT_PUBLIC_REFREF_ASSETS_URL",
+    "VITE_CORE_URL",
+    "VITE_APP_URL",
+    "VITE_AUTH_APP_URL",
+    "VITE_API_URL",
+    "VITE_REFER_URL",
+    "VITE_ASSETS_URL",
+    "VITE_TRUSTED_ORIGINS",
+    "VITE_ENABLE_PASSWORD_AUTH",
     "VITE_REFREF_API_ENDPOINT"
   ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
-      "outputs": [".next/**", "!.next/cache/**", "dist/**"],
-      "env": []
+      "outputs": [
+        ".next/**",
+        "!.next/cache/**",
+        "!.next/dev/**",
+        "dist/**",
+        "out/**"
+      ]
     },
     "lint": {
-      "dependsOn": ["^lint"]
+      "dependsOn": ["^build", "^lint"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/eslint.config.mjs",
+        "$TURBO_ROOT$/packages/eslint-config/*.js"
+      ]
     },
     "type:check": {
       "dependsOn": ["^build", "^type:check"]
     },
-    "test": {
-      "dependsOn": ["^build"]
-    },
     "test:run": {
       "dependsOn": ["^build"]
+    },
+    "test:db": {
+      "dependsOn": ["^build"],
+      "cache": false
     },
     "dev": {
       "dependsOn": ["^build"],
       "cache": false,
       "persistent": true
     },
-    "db:generate": {},
-    "db:migrate": {},
-    "db:push": {},
-    "db:seed": {},
-    "db:studio": {}
+    "db:generate": {
+      "cache": false
+    },
+    "db:migrate": {
+      "cache": false
+    },
+    "db:studio": {
+      "cache": false,
+      "persistent": true
+    }
   }
 }

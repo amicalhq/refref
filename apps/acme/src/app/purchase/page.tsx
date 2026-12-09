@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { trackPurchase } from "@/lib/refref-events";
 
 interface User {
   id: string;
@@ -18,6 +17,7 @@ const PRODUCTS = [
 
 export default function PurchasePage() {
   const router = useRouter();
+  const pendingRequests = useRef(new Map<string, string>());
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [purchasing, setPurchasing] = useState(false);
@@ -33,7 +33,7 @@ export default function PurchasePage() {
           router.push("/login");
           return null;
         }
-        return res.json();
+        return res.json() as Promise<{ user: User }>;
       })
       .then((data) => {
         if (data) {
@@ -60,11 +60,17 @@ export default function PurchasePage() {
         return;
       }
 
-      // Simulate purchase delay
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-
-      // Track purchase event with RefRef
-      await trackPurchase(user.email, product.price, product.name);
+      const requestId =
+        pendingRequests.current.get(productId) ?? crypto.randomUUID();
+      pendingRequests.current.set(productId, requestId);
+      const response = await fetch("/api/purchase", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planId: productId, requestId }),
+      });
+      if (!response.ok) throw new Error("Purchase intake pending");
+      pendingRequests.current.delete(productId);
 
       // Show success message
       alert(`Successfully purchased ${product.name}!`);
@@ -128,7 +134,7 @@ export default function PurchasePage() {
               </span>
             </p>
             <button
-              onClick={() => handlePurchase(product.id)}
+              onClick={() => void handlePurchase(product.id)}
               disabled={purchasing && selectedProduct === product.id}
               data-testid={`purchase-${product.id}`}
               style={{

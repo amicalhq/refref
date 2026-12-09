@@ -1,18 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { getUserByEmail, verifyPassword, createSession } from "@/lib/state";
+const input = z.object({
+  email: z.string().min(1),
+  password: z.string().min(1),
+});
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { email, password } = body;
-
     // Validate input
-    if (!email || !password) {
+    const body = input.safeParse(await request.json().catch(() => null));
+    if (!body.success) {
       return NextResponse.json(
         { error: "Email and password are required" },
         { status: 400 },
       );
     }
+    const { email, password } = body.data;
 
     // Get user by email
     const user = getUserByEmail(email);
@@ -50,7 +54,8 @@ export async function POST(request: NextRequest) {
     // Set session cookie
     response.cookies.set("session", session.id, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
+      // Secure only on HTTPS: the demo also runs on http://localhost.
+      secure: request.nextUrl.protocol === "https:",
       sameSite: "lax",
       maxAge: 60 * 60 * 24, // 24 hours
       path: "/",

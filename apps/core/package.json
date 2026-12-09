@@ -1,0 +1,40 @@
+{
+  "name": "@refref/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/index.js",
+    "demo:setup": "tsx scripts/demo-setup.ts",
+    "test:run": "vitest run --project unit",
+    "test:db": "vitest run --project db",
+    "type:check": "tsc --noEmit",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.3.0",
+    "@refref/api-contracts": "workspace:*",
+    "@refref/auth": "workspace:*",
+    "@refref/coredb": "workspace:*",
+    "@refref/referral": "workspace:*",
+    "@refref/types": "workspace:*",
+    "@refref/utils": "workspace:*",
+    "dotenv": "^17.4.2",
+    "drizzle-orm": "^0.45.2",
+    "effect": "4.0.0-rc.117",
+    "fastify": "^5.12.1",
+    "fastify-type-provider-zod": "^7.0.0",
+    "postgres": "^3.4.9",
+    "zod": "^4.5.1"
+  },
+  "devDependencies": {
+    "@refref/typescript-config": "workspace:*",
+    "@types/node": "^24.13.3",
+    "@typescript/native": "catalog:",
+    "tsx": "^4.23.11",
+    "typescript": "catalog:",
+    "vitest": "^4.1.11"
+  }
+}

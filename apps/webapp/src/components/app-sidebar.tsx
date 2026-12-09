@@ -1,127 +1,155 @@
-"use client";
-
-import * as React from "react";
+import type { ComponentProps } from "react";
 import {
-  IconActivity,
-  IconAward,
-  IconChartBar,
-  IconHelp,
-  IconListDetails,
-  IconSettings,
-  IconUsers,
-} from "@tabler/icons-react";
-import { FaDiscord } from "react-icons/fa6";
-import Image from "next/image";
-import { NavMain } from "@/components/nav-main";
-import { NavSecondary } from "@/components/nav-secondary";
-import { NavUser } from "@/components/nav-user";
+  Link,
+  useLocation,
+  useParams,
+  useSearch,
+} from "@tanstack/react-router";
+import { SidebarBrand, SidebarNavItem } from "@refref/ui/components/app-shell";
+import { Kbd, KbdGroup } from "@refref/ui/components/ui/kbd";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
-  SidebarHeader,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-} from "@refref/ui/components/sidebar";
-import { useSession } from "@/lib/auth-client";
+} from "@refref/ui/components/ui/sidebar";
+import { Search } from "lucide-react";
+import { projectHref, useUrlWorkspaceId } from "../lib/console";
+import { modifierKey } from "../lib/modifier-key";
+import {
+  consoleNav,
+  navItemOf,
+  workspaceNav,
+  type ConsoleNavItem,
+} from "../lib/console-nav";
+import { NavUser } from "./nav-user";
 
-const data = {
-  navMain: [
-    {
-      title: "Programs",
-      url: "/programs",
-      icon: IconListDetails,
-    },
-    {
-      title: "Participants",
-      url: "/participants",
-      icon: IconUsers,
-    },
-    {
-      title: "Activity",
-      url: "/activity",
-      icon: IconActivity,
-    },
-    {
-      title: "Rewards",
-      url: "/rewards",
-      icon: IconAward,
-    },
-    {
-      title: "Analytics",
-      url: "/analytics",
-      icon: IconChartBar,
-    },
-  ],
-  navSecondary: [
-    /* {
-      title: "Test Mode",
-      url: "/test-mode",
-      icon: IconTestPipe,
-    }, */
-    {
-      title: "Settings",
-      url: "/settings",
-      icon: IconSettings,
-    },
-    {
-      title: "Help",
-      url: "https://refref.ai/docs",
-      icon: IconHelp,
-    },
-    {
-      title: "Community",
-      url: "https://refref.ai/community",
-      icon: FaDiscord,
-    },
-  ],
-};
+/**
+ * The Console sidebar: the logo with the collapse button beside it, the
+ * search of the Project, one unlabeled main group, the labeled groups, and
+ * the footer with the avatar menu. Project pages show only inside a Project;
+ * outside one, the Workspace pages show. Collapsed, it is a rail of icons
+ * with their names as tooltips, and the collapse button sits below the logo.
+ */
+export function AppSidebar({ ...props }: ComponentProps<typeof Sidebar>) {
+  const workspaceId = useUrlWorkspaceId();
+  const { projectId } = useParams({ strict: false });
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const active = projectId ? navItemOf(pathname, projectId).item : undefined;
 
-export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
-  const { data: session } = useSession();
+  // The Program filter stays when the user changes pages.
+  const program = useSearch({
+    strict: false,
+    select: (search: { program?: unknown }) =>
+      typeof search.program === "string" ? search.program : undefined,
+  });
 
-  // Use email prefix as name if name is empty
-  const displayName =
-    session?.user?.name && session.user.name.trim()
-      ? session.user.name
-      : session?.user?.email?.split("@")[0] || "User";
-
-  const user = {
-    name: displayName,
-    email: session?.user?.email || "",
-    avatar: session?.user?.image || "",
+  const renderItem = (item: ConsoleNavItem) => {
+    const page =
+      projectId && item.path
+        ? projectHref(workspaceId, projectId, item.path)
+        : "/";
+    const url = program
+      ? `${page}?program=${encodeURIComponent(program)}`
+      : page;
+    return (
+      <SidebarNavItem
+        key={item.title}
+        title={item.title}
+        icon={item.icon}
+        isActive={item === active}
+        render={<Link to={url} />}
+      />
+    );
   };
 
   return (
-    <Sidebar collapsible="offcanvas" {...props}>
-      <SidebarHeader>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              asChild
-              className="data-[slot=sidebar-menu-button]:!p-1.5"
-            >
-              <a href="/">
-                <Image
-                  src="/logo.svg"
-                  width={24}
-                  height={24}
-                  alt="RefRef Logo"
-                />
-                <span className="font-logo text-2xl font-light">RefRef</span>
-              </a>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarHeader>
+    <Sidebar collapsible="icon" {...props}>
+      <SidebarBrand
+        home={
+          <Link
+            to={projectId ? projectHref(workspaceId, projectId, "home") : "/"}
+          />
+        }
+      />
       <SidebarContent>
-        <NavMain items={data.navMain} />
-        {/* <NavDocuments items={data.documents} /> */}
-        <NavSecondary items={data.navSecondary} className="mt-auto" />
+        {projectId && (
+          // pt-0.5 keeps the outline and focus ring of the Search button
+          // inside the scroll area of SidebarContent, which clips at its top.
+          <SidebarGroup className="pt-0.5 pb-1">
+            <SidebarMenu>
+              <SidebarMenuItem>
+                {/* GlobalSearch opens on a click of `data-search-trigger`. */}
+                <SidebarMenuButton
+                  data-search-trigger
+                  tooltip={`Search (${modifierKey}K)`}
+                  variant="outline"
+                  className="text-muted-foreground"
+                >
+                  <Search />
+                  <span>Search</span>
+                  <KbdGroup className="ml-auto group-data-[collapsible=icon]:hidden">
+                    <Kbd>{modifierKey}</Kbd>
+                    <Kbd>K</Kbd>
+                  </KbdGroup>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroup>
+        )}
+        {!projectId && (
+          <SidebarGroup className="py-1">
+            <SidebarGroupLabel className="h-7 text-[11px]">
+              Workspace
+            </SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu className="gap-px">
+                {workspaceNav.map((item) => {
+                  const url = `/${workspaceId}/${item.path ?? ""}`;
+                  return (
+                    <SidebarNavItem
+                      key={item.title}
+                      title={item.title}
+                      icon={item.icon}
+                      isActive={pathname.startsWith(url)}
+                      render={<Link to={url} />}
+                    />
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
+        {projectId &&
+          consoleNav.groups.map((group, index) => (
+            <SidebarGroup key={group.label ?? index} className="py-1">
+              {group.label && (
+                <>
+                  {/* Collapsed, a rule stands in for the group's label. */}
+                  <div
+                    aria-hidden
+                    className="bg-sidebar-border mx-2 mb-1 hidden h-px group-data-[collapsible=icon]:block"
+                  />
+                  <SidebarGroupLabel className="h-7 text-[11px]">
+                    {group.label}
+                  </SidebarGroupLabel>
+                </>
+              )}
+              <SidebarGroupContent>
+                <SidebarMenu className="gap-px">
+                  {group.items.map(renderItem)}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          ))}
       </SidebarContent>
       <SidebarFooter>
-        <NavUser user={user} />
+        <NavUser />
       </SidebarFooter>
     </Sidebar>
   );

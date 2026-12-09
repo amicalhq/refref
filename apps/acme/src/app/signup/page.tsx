@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { trackSignup } from "@/lib/refref-events";
+import { captureSettled } from "@/lib/refref-browser";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -22,14 +22,16 @@ export default function SignupPage() {
     };
 
     try {
+      // The backend identifies the browser's handle with the signup.
+      await captureSettled();
       const response = await fetch("/api/signup", {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
-        credentials: "include",
       });
 
-      const result = await response.json();
+      const result = (await response.json()) as { error?: string };
 
       if (!response.ok) {
         setError(result.error || "Signup failed");
@@ -37,12 +39,9 @@ export default function SignupPage() {
         return;
       }
 
-      // Track signup event with RefRef
-      await trackSignup(data.email, data.name);
-
       // Redirect to dashboard after successful signup
       router.push("/dashboard");
-    } catch (err) {
+    } catch {
       setError("Network error. Please try again.");
       setLoading(false);
     }
@@ -68,7 +67,10 @@ export default function SignupPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} style={{ marginTop: "30px" }}>
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        style={{ marginTop: "30px" }}
+      >
         <div style={{ marginBottom: "15px" }}>
           <label
             htmlFor="name"
